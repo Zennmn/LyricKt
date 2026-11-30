@@ -1,0 +1,139 @@
+# `:lyrics` Module Guide
+
+[中文](README.md) | English
+
+The `:lyrics` module provides `NativeLyricsView`, a TTML lyrics parser, and the `LyricSong` model. It takes lyrics and playback state from the host app and renders word-by-word sweep, focus scrolling, duet alignment, background vocals, interludes, Ruby annotations, translations, and pronunciations. The host app owns data loading, view attachment, and player seeks.
+
+## Dependencies
+
+The module targets `compileSdk = 35`, `minSdk = 26`, and JVM 17, with `google()` and `mavenCentral()` configured. This repository builds with Gradle 8.11.1, AGP 8.7.3, and Kotlin 2.1.0.
+
+**Source module**
+
+Copy `lyrics/` into your project, add `include(":lyrics")` to `settings.gradle.kts`, and add the dependency in your host module:
+
+```kotlin
+dependencies {
+    implementation(project(":lyrics"))
+}
+```
+
+**AAR**
+
+Run `./gradlew :lyrics:assembleRelease` (`.\gradlew.bat` on Windows) from the repository root, copy `lyrics/build/outputs/aar/lyrics-release.aar` into your host module's `libs/`, and declare its runtime dependencies:
+
+```kotlin
+dependencies {
+    implementation(files("libs/lyrics-release.aar"))
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+}
+```
+
+Dependency versions match [lyrics/build.gradle.kts](build.gradle.kts).
+
+## Minimal Example
+
+Call `mountLyrics` from a main-thread coroutine. Parsing and preparation run on `Dispatchers.Default`, and the view is created and bound on the main thread. Cancel pending loads on track changes or verify the track ID before attaching. Compose screens can mount the same `NativeLyricsView` via `AndroidView`.
+
+```kotlin
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.widget.FrameLayout
+import io.github.kid141252010.fantastic.lyrics.NativeLyricsView
+import io.github.kid141252010.fantastic.lyrics.TtmlLyricsParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+data class PlaybackSample(val positionMs: Long, val playing: Boolean)
+
+suspend fun FrameLayout.mountLyrics(
+    xml: String,
+    readPlayback: () -> PlaybackSample,
+    requestSeek: (targetMs: Long) -> Unit,
+): NativeLyricsView {
+    val prepared = withContext(Dispatchers.Default) {
+        NativeLyricsView.prepareSong(TtmlLyricsParser.parse(xml, preferredLanguage = "zh-Hans"))
+    }
+    val sample = readPlayback()
+    val view = NativeLyricsView(context).apply {
+        onSeek = requestSeek
+        setPreparedSong(prepared, sample.positionMs, sample.playing)
+    }
+    addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    return view
+}
+```
+
+## Playback Synchronization
+
+All timestamps are in milliseconds on the same media timeline. View methods and callbacks run on the main thread.
+
+| Host event | Call |
+| --- | --- |
+| Position sample, play, pause, or buffering change | `syncPlayback(positionMs, playing)`. The view advances its own clock while playing; report player events or periodic samples as they arrive. |
+| Track loop or external seek (no active preview) | `syncPlayback(positionMs, playing, discontinuity = true)`. |
+| User taps a lyric line | `onSeek(targetMs)` receives the original line start time. The view enters seek preview automatically; trigger a player seek in the host. |
+| User drags host seek bar | `previewSeek(targetMs)` updates the preview position. Execute the seek on release, or end the preview with the actual position if cancelled. |
+| Seek accepted by player | `confirmSeek(actualPositionMs, playing, requestedPositionMs = targetMs)` with the player's reported position and the requested target. |
+| Seek failed or scrub cancelled | `confirmSeek(actualPositionMs, playing)` to return to the real position. Ensure you only finish the latest request. |
+
+While a preview is active, regular `syncPlayback` updates can keep running while the display stays on the preview target until confirmed or cancelled. A tap preview times out after 8 seconds and falls back to the latest player position; scrub previews stay active until the host ends them. If a user taps multiple lines quickly, track a request ID in the host and ignore stale completions (`requestedPositionMs` cannot distinguish repeated taps on the same line).
+
+## API Reference
+
+| API | Description |
+| --- | --- |
+| `TtmlLyricsParser.parse(xml, preferredLanguage)` | Suspend function that parses TTML lyrics. `preferredLanguage` selects translations and pronunciations (default `"zh-Hans"`). Pass `TtmlLyricsOptions` for optional QRC/LRC annotation merging. |
+| `LyricSong` | Structured lyric model that can be passed directly. `timing` is `"Word"`, `"Line"`, or `"None"`. `LyricLine.main` and `background` belong to the same row; word timings and inline pronunciations live in `LyricVoice.tokens`, and line-level translation/pronunciation live on `LyricVoice`. |
+| `setSong(song, positionMs, playing)` | Installs a new track and resets the clock. Pass `null` to clear. |
+| `replaceSong(song)` | Updates timings or annotations for the same track while keeping active seek previews and manual scroll position. |
+| `NativeLyricsView.prepareSong(song)` | Compiles voice alignment, row order, and timeline off the main thread. A `PreparedSong` can be reused across view instances; each view keeps its own playback cursor. |
+| `setPreparedSong(prepared, positionMs, playing)` / `replacePreparedSong(prepared)` | Installs or replaces a pre-prepared song on the main thread. |
+| `showAnnotations(translation, pronunciation)` | Toggles translation and pronunciation lines independently. |
+| `setLightweightMode(enabled)` | Disables distance blur and decorative motion while keeping word sweep. |
+| `setTypography(value)` | Overrides text sizes, row spacing, and horizontal insets, reflowing the current lyrics immediately. |
+| `setFocusCenter(centerPx)` | Sets the focus Y coordinate in pixels relative to the view top (e.g., to align with album art in a two-pane layout). Pass `null` for the default portrait anchor. |
+| `setViewport(centerPx, typography)` | Updates focus center and typography together. Can be called before installing a song once container dimensions are known. |
+| `setBottomObstruction(insetPx)` | Clips lyrics and interludes above bottom overlay controls (`height - insetPx`). Pass `0` to restore full height. |
+| `NativeLyricsView(context, theme)` / `setFontWeight(weight)` | Optional. Implement `LyricInkTheme` to supply custom typefaces, row press backgrounds, and attribution icons. Distance blur requires Android 12 (API 31+). |
+| `onLyricLongPress` / `onUserScroll` | Optional callbacks. Long-press receives the original line start time and returns `true` if consumed; `onUserScroll` fires when dragging starts. |
+
+Source entry points: [NativeLyricsView](src/main/java/io/github/kid141252010/fantastic/lyrics/NativeLyricsView.kt), [TtmlLyricsParser](src/main/java/io/github/kid141252010/fantastic/lyrics/NativeTtmlParser.kt), and [LyricSong](src/main/java/io/github/kid141252010/fantastic/lyrics/LyricSong.kt).
+
+Inline TTML Ruby annotations are parsed into `LyricToken.ruby`. When constructing `LyricSong` manually, each `LyricRuby` accepts optional `begin` and `end` timestamps in milliseconds. Plain romanization uses `pronunciation`.
+
+## Custom Typography
+
+For rotation, split-screen, or wide two-pane layouts, compute sizes for the current viewport and call `setTypography` on the main thread:
+
+```kotlin
+import io.github.kid141252010.fantastic.lyrics.LyricTypography
+
+lyricsView.setTypography(
+    LyricTypography(
+        mainTextSizeSp = 42f,
+        backgroundTextSizeSp = 28f,
+        translationTextSizeSp = 22f,
+        pronunciationTextSizeSp = 20f,
+        lineSpacingDp = 16f,
+        leftContentInsetDp = 40f,
+        rightContentInsetDp = 32f,
+        backgroundTranslationTextSizeSp = 16f,
+        backgroundPronunciationTextSizeSp = 16f,
+    ),
+)
+```
+
+| Field | Unit | Default and behavior |
+| --- | --- | --- |
+| `mainTextSizeSp` | sp | Primary lyric text: 34 for timed lyrics, 20 for plain text. Interlude dots scale with this value. |
+| `backgroundTextSizeSp` | sp | Background vocals: 22 for timed lyrics, 20 for plain text. |
+| `translationTextSizeSp` | sp | Translations: 20 for timed lyrics, 15 for plain text. Applies to background translations as well when set. |
+| `pronunciationTextSizeSp` | sp | Inline and line pronunciations: 20 by default. Applies to background pronunciations when set. |
+| `backgroundTranslationTextSizeSp` / `backgroundPronunciationTextSizeSp` | sp | Optional overrides for background annotations. Default to 14 for timed lyrics (15 for plain-text background translations). |
+| `lineSpacingDp` | dp | Extra spacing between rows: 20 for timed lyrics, 40 for plain text. |
+| `leftContentInsetDp` / `rightContentInsetDp` | dp | Physical left and right content insets: 32 each for timed lyrics, 16 each for plain text. |
+
+Any omitted or `null` field keeps its default. Text sizes must be finite positive numbers; spacing and insets must be finite non-negative numbers. Existing rows are re-measured and re-wrapped immediately while preserving the visible anchor during manual browsing. Pass `LyricTypography()` to reset to defaults.
