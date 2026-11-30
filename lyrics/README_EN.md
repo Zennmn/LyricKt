@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-The `:lyrics` module provides `NativeLyricsView`, a TTML lyrics parser, and the `LyricSong` model. It takes lyrics and playback state from the host app and renders word-by-word sweep, focus scrolling, duet alignment, background vocals, interludes, Ruby annotations, translations, and pronunciations. The host app owns data loading, view attachment, and player seeks.
+The `:lyrics` module provides `NativeLyricsView`, a TTML lyrics parser, and the `LyricSong` model, with support for word-by-word sweep, focus scrolling, duets, background vocals, interludes, Ruby annotations, translations, and pronunciations.
 
 ## Dependencies
 

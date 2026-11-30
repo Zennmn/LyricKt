@@ -2,9 +2,7 @@
 
 [中文](README.md) | English
 
-A native Android lyrics library providing `NativeLyricsView`, a TTML parser, and the `LyricSong` data model. You can integrate it into any Android player app as a Gradle module or a local AAR.
-
-The library handles parsing and rendering only: word-by-word sweep, focus scrolling, duet alignment, background vocals, interlude dots, inline Ruby annotations, translations, and pronunciations. Fetching lyrics, maintaining the player clock, and executing seeks stay in the host app.
+A native Android lyrics library providing `NativeLyricsView`, a TTML parser, and the `LyricSong` data model, with support for word-by-word sweep, focus scrolling, duets, background vocals, interludes, Ruby annotations, translations, and pronunciations. Available as a Gradle module or AAR.
 
 ## Requirements
 

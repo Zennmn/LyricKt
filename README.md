@@ -2,9 +2,7 @@
 
 中文 | [English](README_EN.md)
 
-Android 原生歌词组件，包含 `NativeLyricsView`、TTML 解析器和 `LyricSong` 数据模型，可以作为 Gradle 模块或 AAR 直接接入自己的播放器应用。
-
-组件只负责歌词解析和界面绘制（逐字扫光、焦点滚动、对唱对齐、和声、间奏、Ruby 注音、译文和音译），不绑定具体播放器。歌词数据获取、播放进度同步和跳转逻辑由宿主应用处理。
+Android 原生歌词组件，提供 `NativeLyricsView`、TTML 解析器和 `LyricSong` 数据模型，支持逐字扫光、焦点滚动、对唱、和声、间奏、Ruby 注音以及译文和音译。可作为 Gradle 模块或 AAR 接入。
 
 ## 环境要求
 

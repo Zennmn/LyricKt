@@ -2,7 +2,7 @@
 
 中文 | [English](README_EN.md)
 
-`:lyrics` 模块提供 `NativeLyricsView`、TTML 歌词解析器和 `LyricSong` 数据模型。组件接收歌词和播放时钟，负责逐字扫光、焦点滚动、对唱、和声、间奏、Ruby 注音以及译文和音译展示；宿主应用负责提供歌词、挂载 View 和执行播放跳转。
+`:lyrics` 模块提供 `NativeLyricsView`、TTML 歌词解析器和 `LyricSong` 数据模型，支持逐字扫光、焦点滚动、对唱、和声、间奏、Ruby 注音以及译文和音译。
 
 ## 依赖配置
 
