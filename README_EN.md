@@ -67,6 +67,11 @@ In Jetpack Compose, host the same `NativeLyricsView` inside `AndroidView`. If yo
 
 For playback synchronization details, the full API reference, theming, and custom typography options, see [lyrics/README_EN.md](lyrics/README_EN.md).
 
+## Acknowledgements
+
+- [AMLL (Apple Music-like Lyrics)](https://github.com/amll-dev/applemusic-like-lyrics): Per-word motion, spring scrolling, interlude dots, highlighting rules, and text layout behavior are adapted from AMLL Core.
+- [bezier-easing](https://github.com/gre/bezier-easing): The cubic Bézier solver in `AmllWordMotion.kt` is adapted from bezier-easing.
+
 ## License
 
 LyricKt is distributed under the GNU Affero General Public License v3.0 only (`AGPL-3.0-only`). See [LICENSE](LICENSE) for the full text, and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for AMLL adaptation notes and third-party notices.

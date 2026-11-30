@@ -67,6 +67,11 @@ Jetpack Compose 页面可以通过 `AndroidView` 挂载同一个 `NativeLyricsVi
 
 完整的播放器同步协议、API 列表、自定义主题和排版参数见 [lyrics/README.md](lyrics/README.md)。
 
+## 致谢
+
+- [AMLL (Apple Music-like Lyrics)](https://github.com/amll-dev/applemusic-like-lyrics)：逐字动效、弹簧滚动、间奏点、行高亮规则和排版逻辑均移植自 AMLL Core。
+- [bezier-easing](https://github.com/gre/bezier-easing)：`AmllWordMotion.kt` 中的三次贝塞尔曲线求解参考自该项目。
+
 ## 开源许可
 
 本项目以 GNU Affero General Public License v3.0（仅限第 3 版，`AGPL-3.0-only`）分发，完整协议见 [LICENSE](LICENSE)。AMLL 移植来源、修改说明及其他第三方组件许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
