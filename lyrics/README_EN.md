@@ -72,7 +72,8 @@ All timestamps are in milliseconds on the same media timeline. View methods and 
 
 | Host event | Call |
 | --- | --- |
-| Position sample, play, pause, or buffering change | `syncPlayback(positionMs, playing)`. The view advances its own clock while playing; report player events or periodic samples as they arrive. |
+| Position sample, play, pause, or buffering change | `syncPlayback(positionMs, playing)`. By default, the view advances its own clock between samples. |
+| Host position on each playing frame (optional) | Set `playbackPositionReader` to a callback that returns the player position in milliseconds. Return `null` to hold the displayed position. Continue reporting playback state and seeks through their corresponding methods. |
 | Track loop or external seek (no active preview) | `syncPlayback(positionMs, playing, discontinuity = true)`. |
 | User taps a lyric line | `onSeek(targetMs)` receives the original line start time. The view enters seek preview automatically; trigger a player seek in the host. |
 | User drags host seek bar | `previewSeek(targetMs)` updates the preview position. Execute the seek on release, or end the preview with the actual position if cancelled. |

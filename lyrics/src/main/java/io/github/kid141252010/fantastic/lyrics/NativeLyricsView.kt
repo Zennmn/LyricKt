@@ -242,10 +242,15 @@ open class NativeLyricsView @JvmOverloads constructor(
     private val animateFrame = Runnable { framePosted = false; updateFrame() }
     private val expireClickPreview = Runnable {
         if (clickPreviewDeadline != 0L) {
-            val current = clock.position(SystemClock.uptimeMillis(), Long.MIN_VALUE)
+            val current = if (playbackPositionReader != null) playbackSampleMs
+                else clock.position(SystemClock.uptimeMillis(), Long.MIN_VALUE)
             confirmSeek(current, playing)
         }
     }
+
+    /** Read the current media position while playing. A null result holds the displayed position. */
+    var playbackPositionReader: (() -> Long?)? = null
+    private var playbackSampleMs = 0L
 
     private var document: LyricSong? = null
     private var displayLines = emptyList<LyricLine>()
@@ -388,6 +393,7 @@ open class NativeLyricsView @JvmOverloads constructor(
         stopScroll()
         finishMoves()
         clock.reset()
+        playbackSampleMs = 0L
         hasClock = false
         this.playing = false
         browsing = false
@@ -568,6 +574,7 @@ open class NativeLyricsView @JvmOverloads constructor(
             // clock so a paused/backward confirmation is not hidden by its continuity guard.
             val now = SystemClock.uptimeMillis()
             clock.sync(positionMs, playing, now, discontinuity = true, followOutput = allowBackwardCorrection)
+            playbackSampleMs = positionMs
             this.playing = playing
             hasClock = true
             clearClockDispatchForNextFrame = true
@@ -595,6 +602,7 @@ open class NativeLyricsView @JvmOverloads constructor(
         val first = !hasClock
         val now = SystemClock.uptimeMillis()
         clock.sync(positionMs, playing, now, discontinuity, allowBackwardCorrection)
+        playbackSampleMs = positionMs
         this.playing = playing
         hasClock = true
         if (seekPreview == null && (discontinuity || first)) {
@@ -718,8 +726,14 @@ open class NativeLyricsView @JvmOverloads constructor(
             val forceClockRebase = clearClockDispatchForNextFrame
             val time = seekPreview ?: run {
                 val floor = seekConfirmationFloor
-                val sample = clock.position(now,
-                    if (resetTime || forceClockRebase || floor != null) Long.MIN_VALUE else position)
+                val rebase = resetTime || forceClockRebase
+                val reader = playbackPositionReader
+                val sample = if (reader == null) {
+                    clock.position(now, if (rebase || floor != null) Long.MIN_VALUE else position)
+                } else {
+                    val read = if (playing && !rebase) reader() ?: position else playbackSampleMs
+                    if (rebase || floor != null) read.coerceAtLeast(0L) else maxOf(read, position)
+                }
                 if (floor == null) sample else {
                     if (sample >= floor) seekConfirmationFloor = null
                     maxOf(sample, floor)

@@ -72,6 +72,33 @@ class NativeLyricsViewTest {
     }
 
     @Test
+    fun anAuthoritativePositionReaderHoldsDuringAStallAndUsesTheNextReading() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            val view = NativeLyricsView(host.get())
+            host.get().setContentView(view)
+            var sourcePosition: Long? = 1_520L
+            view.playbackPositionReader = { sourcePosition }
+            view.setSong(song("first"), 1_520L)
+            view.layoutForTest()
+            view.syncPlayback(1_520L, playing = true)
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(200))
+            view.runSingleFrameForTest()
+            assertEquals(1_520L, view.row().position)
+
+            sourcePosition = 1_610L
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(100))
+            view.runSingleFrameForTest()
+            assertEquals(1_610L, view.row().position)
+
+            sourcePosition = null
+            view.syncPlayback(1_800L, playing = true)
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(100))
+            view.runSingleFrameForTest()
+            assertEquals(1_610L, view.row().position)
+        }
+    }
+
+    @Test
     fun centersTheMeasuredGroupAgainWhenAnnotationsChangeItsHeight() {
         Robolectric.buildActivity(Activity::class.java).setup().use { host ->
             val view = NativeLyricsView(host.get())

@@ -72,7 +72,8 @@ suspend fun FrameLayout.mountLyrics(
 
 | 宿主事件 | 调用方式 |
 | --- | --- |
-| 进度采样、开始播放、暂停或缓冲变化 | `syncPlayback(positionMs, playing)`。播放时组件会自行推进内部时钟，宿主按事件或轮询频率上报即可。 |
+| 进度采样、开始播放、暂停或缓冲变化 | `syncPlayback(positionMs, playing)`。默认由组件在两次上报之间推进内部时钟。 |
+| 播放时由宿主提供逐帧位置（可选） | 设置 `playbackPositionReader`，回调返回播放器的毫秒位置。返回 `null` 时保持当前歌词位置。播放状态和跳转继续通过对应方法上报。 |
 | 单曲循环或外部跳转（当前无预览） | `syncPlayback(positionMs, playing, discontinuity = true)`。 |
 | 用户点击歌词 | `onSeek(targetMs)` 回调原始歌词行起点，组件已切到预览状态，宿主执行一次播放器跳转。 |
 | 拖动宿主进度条 | `previewSeek(targetMs)` 更新预览位置。松手后由宿主执行跳转，取消拖动时用实际位置结束预览。 |
