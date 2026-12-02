@@ -133,6 +133,51 @@ class NativeLyricsTypographyTest {
         }
     }
 
+    @Test
+    fun hostCanSwitchInlinePronunciationWhilePaused() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            val view = NativeLyricsView(host.get())
+            host.get().setContentView(view)
+            val typography = LyricTypography(mainTextSizeSp = 34f, pronunciationTextSizeSp = 20f)
+            val line = LyricLine(1_000L, 3_000L, LyricVoice(
+                text = "別々",
+                tokens = listOf(
+                    LyricToken(1_000L, 2_000L, "別", pronunciation = "betsu"),
+                    LyricToken(2_000L, 3_000L, "々", pronunciation = "betsu"),
+                ),
+            ), duetRightAligned = true)
+            val paused = 1_800L
+            view.showAnnotations(translation = false, pronunciation = true)
+            view.setTypography(typography)
+            view.setSong(LyricSong(timing = "Word", duration = 3_000L, lines = listOf(line)),
+                positionMs = paused, playing = false)
+            view.layoutForTest()
+
+            fun row() = view.firstVisibleLyric() as LyricInkView
+            val centeredBody = row().block(backing = false).x
+            val centeredReading = row().block(backing = false, pronunciation = true).x
+            assertTrue(centeredBody > centeredReading)
+            val times = listOf(1_000L, paused, 2_000L, 2_100L, 3_000L)
+            val centeredSweep = times.map { row().sweepDistance(it) }
+
+            view.setTypography(typography.copy(inlinePronunciationLayout = InlinePronunciationLayout.AMLL))
+            view.layoutForTest()
+
+            val start = row().block(backing = false).x
+            assertEquals(start, row().block(backing = false, pronunciation = true).x, .01f)
+            assertTrue(start < centeredReading)
+            assertEquals(paused, row().position)
+            assertEquals(paused, view.mediaPositionForTest())
+            assertEquals(centeredSweep, times.map { row().sweepDistance(it) })
+
+            view.setTypography(typography)
+            view.layoutForTest()
+
+            assertEquals(centeredBody, row().block(backing = false).x, .01f)
+            assertEquals(centeredReading, row().block(backing = false, pronunciation = true).x, .01f)
+        }
+    }
+
     private fun line() = LyricLine(
         1_000L, 5_000L,
         LyricVoice(

@@ -86,13 +86,18 @@ internal class LyricInkView(
     }
 
     private class TimedCell(
-        val main: Block, val reading: Block?, val ruby: Block?, val columnLeft: Float, columnWidth: Float,
+        val main: Block, val reading: Block?, val ruby: Block?, val columnLeft: Float,
+        private val columnWidth: Float, sweepWidth: Float,
     ) {
         val mainBounds = main.bands.map { it.inkBounds }
-        val sharesColumn = columnWidth > 0f && main.bands.size == 1 &&
+        val sharesColumn = sweepWidth > 0f && main.bands.size == 1 &&
             (reading?.bands?.size ?: 0) <= 1 && (ruby?.bands?.size ?: 0) <= 1
-        val width = if (sharesColumn) columnWidth else mainBounds.sumOf { it.width.toDouble() }.toFloat() * main.scaleX
+        val width = if (sharesColumn) sweepWidth else mainBounds.sumOf { it.width.toDouble() }.toFloat() * main.scaleX
         var distance = 0f
+
+        // Keep the original word and Ruby mask coordinates when their drawing positions move.
+        fun centeredLeft(block: Block): Float =
+            columnLeft + (columnWidth - block.layout.width * block.scaleX) / 2f
     }
 
     private class SpanColumn(
@@ -441,7 +446,8 @@ internal class LyricInkView(
             typography.backgroundTranslationTextSizeSp != value.backgroundTranslationTextSizeSp ||
             typography.backgroundPronunciationTextSizeSp != value.backgroundPronunciationTextSizeSp ||
             typography.leftContentInsetDp != value.leftContentInsetDp ||
-            typography.rightContentInsetDp != value.rightContentInsetDp
+            typography.rightContentInsetDp != value.rightContentInsetDp ||
+            typography.inlinePronunciationLayout != value.inlinePronunciationLayout
         typography = value
         if (layoutChanged) invalidateLayout()
     }
@@ -975,6 +981,7 @@ internal class LyricInkView(
         x: Float, top: Float, available: Int, paired: Boolean, timed: Boolean,
     ): Float {
         val tokens = amllAnimationTokens(sourceTokens, paired)
+        val alignToColumnStart = paired && typography.inlinePronunciationLayout == InlinePronunciationLayout.AMLL
         val mainPaint = lyricPaint(size, 700)
         val readingPaint = lyricPaint(resolvedPronunciationTextSize(backing), 700).apply {
             letterSpacing = if (backing) LyricMotion.backgroundAnnotationTrackingEm else LyricMotion.mainAnnotationTrackingEm
@@ -1045,7 +1052,7 @@ internal class LyricInkView(
                 ceil(Layout.getDesiredWidth(readingLayoutText, readingPaint)).toInt().coerceAtLeast(1)
             val readingLayout = if (readingText.isBlank()) null else textLayout(readingLayoutText, readingPaint,
                 minOf(naturalReadingWidth, available))
-            // AMLL leaves space on both sides of each reading, including adjoining spans.
+            // Reserve the same padding in both modes. Start alignment leaves it at the end.
             val readingColumnWidth = readingLayout?.let {
                 minOf(it.width + readingPadding * 2f, available.toFloat())
             } ?: 0f
@@ -1116,12 +1123,20 @@ internal class LyricInkView(
                 val rightToLeft = bidi.getLevelAt(column.offset) % 2 != 0
                 val gap = if (column.offset == lastOffset) 0f else column.gap
                 if (rightToLeft) left += gap
+                val bodyWidth = maxOf(column.main.width, column.ruby?.width ?: 0)
+                val bodyRoom = (column.width - bodyWidth * column.scale) / 2f
+                val bodyShift = when {
+                    !alignToColumnStart -> 0f
+                    rightToLeft -> bodyRoom
+                    else -> -bodyRoom
+                }
+
                 fun addCell(
                     layout: StaticLayout,
                     baseline: Float,
                     reading: Boolean = false,
                     ruby: Boolean = false,
-                    cellLeft: Float = left + (column.width - layout.width * column.scale) / 2f,
+                    cellLeft: Float = left + (column.width - layout.width * column.scale) / 2f + bodyShift,
                 ): Block {
                     val block = Block(layout.text.toString(), layout.paint, layout, cellLeft,
                         baseline - layout.getLineBaseline(0), scaleX = column.scale, rightAligned = rightAligned).apply {
@@ -1147,11 +1162,12 @@ internal class LyricInkView(
                         it,
                         mainTop + mainBaseline + mainDescent + readingBaseline,
                         reading = true,
-                        cellLeft = alignedReadingLeft(main, it, left, column.width, readingPadding),
+                        cellLeft = if (alignToColumnStart) startAlignedReadingLeft(it, left, column, rightToLeft) else
+                            alignedReadingLeft(main, it, left, column.width, readingPadding),
                     )
                 } else null
                 val sweepWidth = if (paired || ruby != null) column.width + gap else 0f
-                cells?.set(column.tokenIndex, TimedCell(main, reading, ruby, left, sweepWidth))
+                cells?.set(column.tokenIndex, TimedCell(main, reading, ruby, left, column.width, sweepWidth))
                 left += column.width + if (rightToLeft) 0f else gap
             }
             y = mainTop + mainBaseline + mainDescent + readingBaseline + readingDescent +
@@ -1161,6 +1177,27 @@ internal class LyricInkView(
         val sweep = cells?.let { buildSweep(tokens, it) }
         if (backing) backingSweep = sweep else mainSweep = sweep
         return y
+    }
+
+    private fun startAlignedReadingLeft(
+        reading: StaticLayout,
+        columnLeft: Float,
+        column: SpanColumn,
+        rightToLeft: Boolean,
+    ): Float {
+        val columnEdge = columnLeft + if (rightToLeft) column.width else 0f
+        val text = reading.text
+        val readingEdge = if (reading.lineCount == 1 && (isSpace(text.first()) || isSpace(text.last()))) {
+            // Measure the visible edge without changing the column width or wrap points.
+            val start = text.indexOfFirst { !isSpace(it) }
+            val end = text.indexOfLast { !isSpace(it) } + 1
+            reading.getSelectionPath(start, end, glyphPath)
+            glyphPath.computeBounds(glyphBounds, true)
+            if (rightToLeft) glyphBounds.right else glyphBounds.left
+        } else {
+            if (rightToLeft) reading.width.toFloat() else 0f
+        }
+        return columnEdge - readingEdge * column.scale
     }
 
     private fun alignedReadingLeft(
@@ -1533,7 +1570,8 @@ internal class LyricInkView(
                         val edge = when {
                             !cell.sharesColumn -> (glyph.x + glyph.width - bounds.left) * cell.main.scaleX
                             glyphIndex == glyphs.lastIndex -> cell.width
-                            else -> (cell.main.x + (glyph.x + glyph.width) * cell.main.scaleX - cell.columnLeft)
+                            else -> (cell.centeredLeft(cell.main) + (glyph.x + glyph.width) * cell.main.scaleX -
+                                cell.columnLeft)
                                 .coerceIn(previousEdge, cell.width)
                         }
                         if (edge > previousEdge) {
@@ -1573,7 +1611,8 @@ internal class LyricInkView(
             offset += note.text.length
             val edge = when {
                 index == token.ruby.lastIndex -> cell.width
-                physical -> (ruby.x - cell.columnLeft + ruby.layout.getPrimaryHorizontal(offset) * ruby.scaleX)
+                physical -> (cell.centeredLeft(ruby) - cell.columnLeft +
+                    ruby.layout.getPrimaryHorizontal(offset) * ruby.scaleX)
                     .coerceIn(previousEdge, cell.width)
                 else -> cell.width * offset / unitCount
             }
@@ -1627,7 +1666,7 @@ internal class LyricInkView(
             val band = main.bands[index]
             val bounds = cell.mainBounds[index]
             if (bounds.width <= 0f) continue
-            val origin = if (cell.sharesColumn) (cell.columnLeft - main.x) / main.scaleX else bounds.left
+            val origin = if (cell.sharesColumn) (cell.columnLeft - cell.centeredLeft(main)) / main.scaleX else bounds.left
             val bandWidth = bounds.width * main.scaleX
             band.sweep = LyricSweepBand(origin, distanceBefore, feather, main.scaleX)
             if (inlineCjk) {
@@ -1642,14 +1681,14 @@ internal class LyricInkView(
             distanceBefore += bandWidth
         }
 
-        cell.reading?.let { projectAnnotationSweep(cell, it, feather) }
-        cell.ruby?.let { projectAnnotationSweep(cell, it, feather) }
+        cell.reading?.let { projectAnnotationSweep(cell, it, it.x, feather) }
+        cell.ruby?.let { projectAnnotationSweep(cell, it, cell.centeredLeft(it), feather) }
     }
 
-    private fun projectAnnotationSweep(cell: TimedCell, reading: Block, feather: Float) {
+    private fun projectAnnotationSweep(cell: TimedCell, reading: Block, sweepLeft: Float, feather: Float) {
         val main = cell.main
         if (cell.sharesColumn) {
-            val origin = (cell.columnLeft - reading.x) / reading.scaleX
+            val origin = (cell.columnLeft - sweepLeft) / reading.scaleX
             reading.bands.single().sweep = LyricSweepBand(origin, cell.distance, feather, reading.scaleX)
             return
         }
@@ -1660,8 +1699,8 @@ internal class LyricInkView(
         if (main.bands.size == 1 && reading.bands.size == 1) {
             val body = cell.mainBounds.single()
             val annotation = readingBounds.single()
-            val mainEdge = main.x + body.left * main.scaleX
-            val readingEdge = reading.x + annotation.left * reading.scaleX
+            val mainEdge = cell.centeredLeft(main) + body.left * main.scaleX
+            val readingEdge = sweepLeft + annotation.left * reading.scaleX
             naturalStart = cell.distance + readingEdge - mainEdge
         }
         // Wide readings share the original word's time span. Allowing their mask intervals

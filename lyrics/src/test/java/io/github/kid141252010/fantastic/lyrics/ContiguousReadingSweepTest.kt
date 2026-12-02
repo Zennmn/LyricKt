@@ -76,8 +76,114 @@ class ContiguousReadingSweepTest {
             readings[1].centerX() < body[1].centerX() - body[1].width() * .06f)
     }
 
-    private fun inlineRow(line: LyricLine) = LyricInkView(RuntimeEnvironment.getApplication()).apply {
-        setTypography(LyricTypography(mainTextSizeSp = 34f, pronunciationTextSizeSp = READING_SIZE_SP))
+    @Test
+    fun amllInlineReadingsShareOneSweepAcrossAdjacentWords() {
+        val row = inlineRow(LyricLine(1_000L, 2_000L, LyricVoice(tokens = listOf(
+            LyricToken(1_000L, 1_500L, "別", pronunciation = " betsu "),
+            LyricToken(1_500L, 2_000L, "々", pronunciation = " betsu "),
+        ))), InlinePronunciationLayout.AMLL)
+        val track = row.sweepTrack()
+        val readings = row.inkBounds(pronunciation = true)
+        val beforeHandoff = row.sweepCenters(track.sample(1_450L))
+        val atHandoff = row.sweepCenters(track.sample(1_500L))
+        val afterHandoff = row.sweepCenters(track.sample(1_550L))
+
+        assertTrue(beforeHandoff.first() < atHandoff.first())
+        assertEquals(readings[1].left, atHandoff.first(), .01f)
+        assertTrue(atHandoff.first() < afterHandoff.first())
+        for (centers in listOf(beforeHandoff, atHandoff, afterHandoff)) {
+            assertEquals(2, centers.size)
+            centers.forEach { assertEquals(centers.first(), it, .01f) }
+        }
+
+        val opening = row.frame(1_000L)
+        val ending = row.frame(2_000L)
+        for (reading in readings) {
+            assertTrue(ending.peakAlpha(reading, 0f, 1f) > opening.peakAlpha(reading, 0f, 1f))
+        }
+    }
+
+    @Test
+    fun switchingLayoutPreservesTheSweepAndLiftWithinAMultiCharacterWord() {
+        val line = LyricLine(1_000L, 2_800L, LyricVoice(tokens = listOf(
+            LyricToken(1_000L, 2_200L, "天地", pronunciation = " longromanization "),
+            LyricToken(2_200L, 2_800L, "空", pronunciation = "sora"),
+        )))
+        val centered = inlineRow(line)
+        val amll = inlineRow(line, InlinePronunciationLayout.AMLL)
+        val centeredWord = centered.blocks().first()
+        val amllWord = amll.blocks().first()
+        val centeredBand = centeredWord.singleBand()
+        val amllBand = amllWord.singleBand()
+        val centeredSweeps = field(centeredBand, "sweep") as LyricSweepBand
+        val amllSweeps = field(amllBand, "sweep") as LyricSweepBand
+
+        assertTrue(amll.inkBounds(pronunciation = false).first().left <
+            centered.inkBounds(pronunciation = false).first().left)
+        assertEquals(centered.height, amll.height)
+        assertEquals(centeredSweeps.halfFeather, amllSweeps.halfFeather, .01f)
+        for (time in listOf(1_000L, 1_400L, 1_600L, 2_200L, 2_800L)) {
+            val expected = centered.sweepTrack().sample(time)
+            val actual = amll.sweepTrack().sample(time)
+            assertEquals(expected, actual)
+            assertEquals(centeredSweeps.center(expected), amllSweeps.center(actual), .01f)
+        }
+        val centeredGlyphs = (field(centeredBand, "glyphs") as List<*>).filterNotNull()
+        val amllGlyphs = (field(amllBand, "glyphs") as List<*>).filterNotNull()
+        assertEquals(2, centeredGlyphs.size)
+        assertEquals(centeredGlyphs.map { field(it, "liftStart") }, amllGlyphs.map { field(it, "liftStart") })
+        assertEquals(centeredGlyphs.map { field(it, "liftDuration") }, amllGlyphs.map { field(it, "liftDuration") })
+    }
+
+    @Test
+    fun rubyAndItsBaseStayTogetherWhenTheReadingMoves() {
+        val line = LyricLine(1_000L, 2_200L, LyricVoice(tokens = listOf(
+            LyricToken(1_000L, 2_200L, "漢", pronunciation = "longromanization", ruby = listOf(
+                LyricRuby("よみ", 1_000L, 1_400L),
+                LyricRuby("かな", 1_400L, 2_200L),
+            )),
+        )))
+        val centered = inlineRow(line)
+        val amll = inlineRow(line, InlinePronunciationLayout.AMLL)
+        val (ruby, body) = amll.blocks()
+        val (centeredRuby, centeredBody) = centered.blocks()
+        val bodyShift = (field(body, "x") as Float) - (field(centeredBody, "x") as Float)
+        val rubyShift = (field(ruby, "x") as Float) - (field(centeredRuby, "x") as Float)
+
+        assertTrue(bodyShift < 0f)
+        assertEquals(bodyShift, rubyShift, .01f)
+        val centeredSweep = field(centeredRuby.singleBand(), "sweep") as LyricSweepBand
+        val amllSweep = field(ruby.singleBand(), "sweep") as LyricSweepBand
+        for (time in listOf(1_000L, 1_200L, 1_400L, 1_800L, 2_200L)) {
+            val expected = centered.sweepTrack().sample(time)
+            val actual = amll.sweepTrack().sample(time)
+            assertEquals(expected, actual)
+            assertEquals(centeredSweep.center(expected), amllSweep.center(actual), .01f)
+        }
+    }
+
+    private fun LyricInkView.sweepTrack(): LyricSweepTrack = field(this, "mainSweep") as LyricSweepTrack
+
+    private fun LyricInkView.blocks(): List<Any> = (field(this, "blocks") as List<*>).filterNotNull()
+
+    private fun Any.singleBand(): Any = checkNotNull((field(this, "bands") as List<*>).single())
+
+    private fun LyricInkView.sweepCenters(sample: LyricSweepSample): List<Float> =
+        blocks().filter { field(it, "pronunciation") == true }.map { block ->
+            val band = block.singleBand()
+            val sweep = field(band, "sweep") as LyricSweepBand
+            (field(block, "x") as Float) + sweep.center(sample) * (field(block, "scaleX") as Float)
+        }
+
+    private fun inlineRow(
+        line: LyricLine,
+        layout: InlinePronunciationLayout = InlinePronunciationLayout.CENTERED,
+    ) = LyricInkView(RuntimeEnvironment.getApplication()).apply {
+        setTypography(LyricTypography(
+            mainTextSizeSp = 34f,
+            pronunciationTextSizeSp = READING_SIZE_SP,
+            inlinePronunciationLayout = layout,
+        ))
         bind(line, timing = "Word", credits = "", attribution = "", interlude = false,
             translation = false, pronunciation = true, fontWeight = 0)
         measure(
