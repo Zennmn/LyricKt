@@ -5,6 +5,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.widget.FrameLayout
+import androidx.recyclerview.widget.LinearLayoutManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -301,6 +302,42 @@ class NativeLyricsViewTest {
     }
 
     @Test
+    fun installingPlainTextWithAPlayingClockStartsAtTheTopAndKeepsTheClockForReplacement() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            val view = NativeLyricsView(host.get())
+            // Drive layout and the clock explicitly so scheduled frames cannot run to the end of the song.
+            view.setLightweightMode(true)
+            val timed = longSong()
+            val plain = timed.copy(timing = "None", lines = List(80) { LyricLine(0, 0, LyricVoice("plain $it")) })
+            view.onSeek = { error("plain text dispatched a seek") }
+            view.onLyricLongPress = { error("plain text dispatched a long press") }
+
+            for (prepared in listOf(false, true)) {
+                view.setSong(timed, 16_500L)
+                view.layoutForTest()
+                val layout = view.layoutManager as LinearLayoutManager
+                assertTrue(layout.findFirstVisibleItemPosition() > 0)
+                val anchorTime = SystemClock.uptimeMillis()
+                if (prepared) view.setPreparedSong(NativeLyricsView.prepareSong(plain), 8_500L, playing = true)
+                else view.setSong(plain, 8_500L, playing = true)
+                view.layoutForTest()
+                assertEquals(0, layout.findFirstVisibleItemPosition())
+                assertEquals(view.paddingTop, view.row().top)
+                assertTrue(!view.row().performClick())
+                assertTrue(!view.row().performLongClick())
+
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+                view.replaceSong(timed)
+                view.layoutForTest()
+                view.runSingleFrameForTest()
+                assertEquals(4, view.focusedAdapterPositionForTest())
+                val focused = checkNotNull(layout.findViewByPosition(4)) as LyricInkView
+                assertEquals(8_500L + SystemClock.uptimeMillis() - anchorTime, focused.position)
+            }
+        }
+    }
+
+    @Test
     fun staticLyricsKeepTheirInputOrder() {
         Robolectric.buildActivity(Activity::class.java).setup().use { host ->
             val view = NativeLyricsView(host.get())
@@ -425,6 +462,34 @@ class NativeLyricsViewTest {
             assertEquals(0L, counters.blurRadiusChanges)
             assertEquals(0L, counters.viewportShaderBuilds)
             assertEquals(0L, counters.focusUpdates)
+        }
+    }
+
+    @Test
+    fun distanceBlurOffsetCanExceedTheBaseCapAndClampsToZero() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            val view = NativeLyricsView(host.get())
+            host.get().setContentView(view)
+            view.setSong(longSong(), 100L, playing = false)
+            view.layoutForTest()
+            val looper = shadowOf(Looper.getMainLooper())
+            looper.idleFor(Duration.ofMillis(700))
+
+            val baseline = view.blurRadiusTenthsAt(1)
+            assertTrue("expected an inactive row with distance blur", baseline > 0)
+
+            view.setDistanceBlur(enabled = true, offsetPx = 20)
+            looper.idleFor(Duration.ofMillis(700))
+            assertEquals(baseline + 200, view.blurRadiusTenthsAt(1))
+            assertEquals(0, view.blurRadiusTenthsAt(0))
+
+            view.setDistanceBlur(enabled = true, offsetPx = -20)
+            looper.idleFor(Duration.ofMillis(700))
+            assertEquals(0, view.blurRadiusTenthsAt(1))
+
+            view.setDistanceBlur(enabled = false, offsetPx = 20)
+            looper.idleFor(Duration.ofMillis(700))
+            assertEquals(0, view.blurRadiusTenthsAt(1))
         }
     }
 
@@ -810,6 +875,11 @@ class NativeLyricsViewTest {
         .getDeclaredMethod("fadeOverlapsVisibleContent")
         .apply { isAccessible = true }
         .invoke(this) as Boolean
+
+    private fun NativeLyricsView.blurRadiusTenthsAt(position: Int): Int {
+        val holder = checkNotNull(findViewHolderForAdapterPosition(position))
+        return holder.javaClass.getDeclaredField("blurRadius").apply { isAccessible = true }.getInt(holder)
+    }
 
     private fun NativeLyricsView.topFadeEndForTest(): Float = javaClass
         .getDeclaredField("topFadeEnd")

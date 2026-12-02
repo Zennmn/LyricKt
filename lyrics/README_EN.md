@@ -94,11 +94,13 @@ While a preview is active, regular `syncPlayback` updates can keep running while
 | `setPreparedSong(prepared, positionMs, playing)` / `replacePreparedSong(prepared)` | Installs or replaces a pre-prepared song on the main thread. |
 | `showAnnotations(translation, pronunciation)` | Toggles translation and pronunciation lines independently. |
 | `setLightweightMode(enabled)` | Disables distance blur and decorative motion while keeping word sweep. |
+| `setDistanceBlur(enabled, offsetPx)` | Toggles distance blur and adjusts its radius in pixels. Enabled by default with a zero offset. Requires Android 12 (API 31) or newer. |
 | `setTypography(value)` | Overrides text sizes, row spacing, and horizontal insets, reflowing the current lyrics immediately. |
 | `setFocusCenter(centerPx)` | Sets the focus Y coordinate in pixels relative to the view top (e.g., to align with album art in a two-pane layout). Pass `null` for the default portrait anchor. |
 | `setViewport(centerPx, typography)` | Updates focus center and typography together. Can be called before installing a song once container dimensions are known. |
 | `setBottomObstruction(insetPx)` | Clips lyrics and interludes above bottom overlay controls (`height - insetPx`). Pass `0` to restore full height. |
-| `NativeLyricsView(context, theme)` / `setFontWeight(weight)` | Optional. Implement `LyricInkTheme` to supply custom typefaces, row press backgrounds, and attribution icons. Distance blur requires Android 12 (API 31+). |
+| `NativeLyricsView(context, theme, applyViewportFade)` | Implement `LyricInkTheme` to supply custom typefaces, row press backgrounds, and attribution icons. Edge fading is enabled by default. Pass `false` when the host supplies its own fade. |
+| `setFontWeight(weight)` / `refreshTypeface()` | Sets the font weight. Call `refreshTypeface()` after the theme loads or replaces a font to reflow the rows at the current playback state. |
 | `onLyricLongPress` / `onUserScroll` | Optional callbacks. Long-press receives the original line start time and returns `true` if consumed; `onUserScroll` fires when dragging starts. |
 
 Source entry points: [NativeLyricsView](src/main/java/io/github/zennmn/lyrickt/NativeLyricsView.kt), [TtmlLyricsParser](src/main/java/io/github/zennmn/lyrickt/NativeTtmlParser.kt), and [LyricSong](src/main/java/io/github/zennmn/lyrickt/LyricSong.kt).
@@ -132,12 +134,19 @@ lyricsView.setTypography(
 | Field | Unit | Default and behavior |
 | --- | --- | --- |
 | `mainTextSizeSp` | sp | Primary lyric text: 34 for timed lyrics, 20 for plain text. Interlude dots scale with this value. |
-| `backgroundTextSizeSp` | sp | Background vocals: 22 for timed lyrics, 20 for plain text. |
-| `translationTextSizeSp` | sp | Translations: 20 for timed lyrics, 15 for plain text. Applies to background translations as well when set. |
-| `pronunciationTextSizeSp` | sp | Inline and line pronunciations: 20 by default. Applies to background pronunciations when set. |
-| `backgroundTranslationTextSizeSp` / `backgroundPronunciationTextSizeSp` | sp | Optional overrides for background annotations. Default to 14 for timed lyrics (15 for plain-text background translations). |
-| `lineSpacingDp` | dp | Extra spacing between rows: 20 for timed lyrics, 40 for plain text. |
-| `leftContentInsetDp` / `rightContentInsetDp` | dp | Physical left and right content insets: 32 each for timed lyrics, 16 each for plain text. |
+| `backgroundTextSizeSp` | sp | Background vocals use 22 for timed lyrics and 16 for plain text. |
+| `translationTextSizeSp` | sp | Lead translations: 20 for timed lyrics, 15 for plain text. |
+| `pronunciationTextSizeSp` | sp | Lead pronunciations use 20 for timed lyrics and 15 for plain-text line pronunciations. |
+| `backgroundTranslationTextSizeSp` / `backgroundPronunciationTextSizeSp` | sp | Background translations and pronunciations both default to 14 for timed lyrics and 13 for plain text. |
+| `inheritBackgroundAnnotationSizes` | Boolean | Defaults to `true`. Background annotations use explicitly set lead annotation sizes if they have no override of their own. |
+| `textSizeOffsetSp` | sp | Defaults to 0. Scales all voices, annotations, and interlude dots in proportion to the change in lead text size. |
+| `lineSpacingDp` | dp | Extra spacing between rows defaults to 20 for timed lyrics and 14 for plain text. Each plain-text row also has 4 dp of bottom padding, giving about 18 dp between lines in a paragraph. |
+| `lineSpacingOffsetDp` | dp | Defaults to 0. Adds to the spacing between lyric rows, with a minimum result of 0. |
+| `leftContentInsetDp` / `rightContentInsetDp` | dp | Each side defaults to 32 for timed lyrics and 24 for plain-text lyrics and their credits. |
 | `inlinePronunciationLayout` | enum | Column alignment for timed inline pronunciation: `CENTERED` by default, or `AMLL` to align to the column start with a shared vertical sweep. |
 
-Any omitted or `null` field keeps its default. Text sizes must be finite positive numbers; spacing and insets must be finite non-negative numbers. Existing rows are re-measured and re-wrapped immediately while preserving the visible anchor during manual browsing. Pass `LyricTypography()` to reset to defaults.
+Any omitted or `null` field keeps its default. Text sizes must be finite positive numbers. Base spacing and insets must be finite and nonnegative. Both offsets accept finite positive or negative values. Existing rows are remeasured and rewrapped immediately while preserving the visible anchor during manual browsing. Pass `LyricTypography()` to reset to defaults.
+
+Plain text (`timing == "None"`) follows the input order. Set `LyricLine.sectionBreakBefore` to `true` to start a paragraph. It defaults to `false`. The TTML parser marks the first line of each subsequent nonempty `<div>`. The reader drops leading and trailing blank lines and turns one or more blank lines between lyrics into a single paragraph break. A row is retained if either voice contains text, token text, a translation, or a pronunciation. Paragraphs have an extra 18 dp above them, giving about 36 dp between paragraphs by default. Writer credits use 14 sp and the same paragraph spacing.
+
+A newly installed plain-text song opens at the top. The first row has at least 24 dp above it and clears the top 10% fade when enabled, including in two-pane layouts. The last row has 32 dp of space above any bottom obstruction. Readers can scroll freely. Taps and long presses do not invoke lyric callbacks.

@@ -43,6 +43,7 @@ private const val PRESENTATION_ACTIVE_RANGE = 1 shl 6
 open class NativeLyricsView @JvmOverloads constructor(
     context: Context,
     private val theme: LyricInkTheme = DefaultLyricInkTheme,
+    private val applyViewportFade: Boolean = true,
 ) : RecyclerView(context) {
     /** A prepared document can be handed to more than one view, each with its own playback cursor. */
     class PreparedSong internal constructor(
@@ -113,7 +114,20 @@ open class NativeLyricsView @JvmOverloads constructor(
         /** Apple Music optimizes timed lyric rows by their first sung word before display. */
         private fun displayedSong(song: LyricSong): LyricSong {
             val display = song.withoutDuplicatePronunciation()
-            if (display.timing == "None") return display
+            if (display.timing == "None") {
+                val paragraphs = buildList {
+                    var afterBlank = false
+                    for (line in display.lines) {
+                        if (line.main.isBlankForDisplay() && line.background.isBlankForDisplay()) {
+                            afterBlank = isNotEmpty()
+                        } else {
+                            add(if (afterBlank && !line.sectionBreakBefore) line.copy(sectionBreakBefore = true) else line)
+                            afterBlank = false
+                        }
+                    }
+                }
+                return display.copy(lines = paragraphs)
+            }
             val aligned = alignLyricVoices(display)
             val ordered = aligned.withIndex()
                 .sortedWith(compareBy<IndexedValue<LyricLine>> { (_, line) -> line.displayStart() }
@@ -121,6 +135,10 @@ open class NativeLyricsView @JvmOverloads constructor(
                 .map { it.value }
             return display.copy(lines = ordered)
         }
+
+        private fun LyricVoice.isBlankForDisplay(): Boolean =
+            text.isLyricBlank() && tokens.all { it.text.isLyricBlank() } &&
+                translation.isLyricBlank() && pronunciation.isLyricBlank()
 
         private fun LyricLine.displayStart(): Long = main.tokens
             .firstOrNull { it.isTimed && it.text.isNotBlank() }?.begin
@@ -289,7 +307,10 @@ open class NativeLyricsView @JvmOverloads constructor(
     private var idleSince = Long.MIN_VALUE
     private var translation = true
     private var pronunciation = false
+    private var distanceBlurEnabled = true
+    private var distanceBlurOffsetPx = 0
     private var lyricFontWeight = 0
+    private var typefaceRevision = 0
     private var focusCenter: Float? = null
     private var typography = LyricTypography()
     private var requestedFocusCenter: Float? = null
@@ -414,10 +435,13 @@ open class NativeLyricsView @JvmOverloads constructor(
         intro = value != null && positionMs != null
         applyDocument(value)
         updateViewport()
+        if (rows.isNotEmpty() && (positionMs == null || document?.timing == "None")) {
+            layout.scrollToPositionWithOffset(0, 0)
+        }
         if (value != null && positionMs != null) {
             syncPlayback(positionMs, playing, allowBackwardCorrection = allowBackwardCorrection)
             updateFrame()
-        } else if (rows.isNotEmpty()) layout.scrollToPositionWithOffset(0, 0)
+        }
     }
 
     /** Replaces annotations or timing for the same track, retaining a pending seek and browse position. */
@@ -449,6 +473,24 @@ open class NativeLyricsView @JvmOverloads constructor(
         if (lyricFontWeight == value) return
         lyricFontWeight = value
         rebindLayout(FontWeightChange)
+    }
+
+    /** Reflows existing rows after [LyricInkTheme.typeface] changes, keeping the current playback state. */
+    fun refreshTypeface() {
+        typefaceRevision++
+        for (i in 0 until childCount) {
+            (getChildAt(i) as? LyricInkView)?.refreshTypeface(typefaceRevision)
+        }
+        requestLayout()
+        invalidate()
+    }
+
+    /** Enables distance blur and adds [offsetPx] to its radius on inactive rows. */
+    fun setDistanceBlur(enabled: Boolean, offsetPx: Int) {
+        if (distanceBlurEnabled == enabled && distanceBlurOffsetPx == offsetPx) return
+        distanceBlurEnabled = enabled
+        distanceBlurOffsetPx = offsetPx
+        if (document != null) updateFrame(keepBrowse = true)
     }
 
     /** Keeps lyric timing and sweep while suppressing decorative motion and distance blur. */
@@ -1220,22 +1262,27 @@ open class NativeLyricsView @JvmOverloads constructor(
     private fun updateViewport() {
         if (height <= 0 || width <= 0) return
         val timed = document?.timing != "None"
-        val topPadding = if (timed) (focusCenter ?: (height * .1f)).coerceIn(0f, height.toFloat()).roundToInt() else 0
-        val bottomPadding = if (timed) (height - topPadding - 1).coerceAtLeast(0) else (height - visibleBottom).roundToInt()
+        val horizontal = timed && focusCenter != null
+        val nextTopFadeEnd = if (horizontal) 0f else height * .1f
+        val topPadding = when {
+            timed -> (focusCenter ?: nextTopFadeEnd).coerceIn(0f, height.toFloat()).roundToInt()
+            applyViewportFade -> maxOf(dp(24f), ceil(nextTopFadeEnd).toInt())
+            else -> dp(24f)
+        }
+        val bottomPadding = if (timed) (height - topPadding - 1).coerceAtLeast(0)
+            else (height - visibleBottom).roundToInt() + dp(32f)
         var invalidate = false
         if (paddingTop != topPadding || paddingBottom != bottomPadding) {
             setPadding(0, topPadding, 0, bottomPadding)
             invalidate = true
         }
-        val horizontal = focusCenter != null
-        val nextTopFadeEnd = if (horizontal) 0f else height * .1f
         val nextHorizontalFadeWidth = if (horizontal) width * .05f else 0f
         if (topFadeEnd != nextTopFadeEnd || horizontalFadeWidth != nextHorizontalFadeWidth) {
             topFadeEnd = nextTopFadeEnd
             horizontalFadeWidth = nextHorizontalFadeWidth
             invalidate = true
         }
-        if (viewportShaderWidth != width || viewportShaderHeight != height) {
+        if (applyViewportFade && (viewportShaderWidth != width || viewportShaderHeight != height)) {
             viewportShaderWidth = width
             viewportShaderHeight = height
             frameWork?.let { it.viewportShaderBuilds++ }
@@ -1268,7 +1315,7 @@ open class NativeLyricsView @JvmOverloads constructor(
         frameWork?.let { it.fadeLayers++ }
         val layer = canvas.saveLayer(0f, 0f, width.toFloat(), bottom, null)
         drawRowsAndDots(canvas)
-        if (focusCenter != null) {
+        if (horizontalFadeWidth > 0f) {
             canvas.drawRect(0f, 0f, horizontalFadeWidth, bottom, horizontalFade)
             canvas.drawRect(width - horizontalFadeWidth, 0f, width.toFloat(), bottom, horizontalFade)
         } else {
@@ -1294,7 +1341,7 @@ open class NativeLyricsView @JvmOverloads constructor(
         val clipBottom = visibleBottom
         val dismissal = gapDismissal
         if (dismissal != null && dismissal.bottom > 0f && dismissal.top < clipBottom &&
-            (focusCenter != null || dismissal.top < topFadeEnd)) return true
+            (horizontalFadeWidth > 0f || dismissal.top < topFadeEnd)) return true
         if (childCount == 0) return false
         // The RecyclerView scrollbar is part of the masked layer while it is shown.
         if (isVerticalScrollBarEnabled) return true
@@ -1304,7 +1351,7 @@ open class NativeLyricsView @JvmOverloads constructor(
             val top = child.top + child.translationY - outset
             val bottom = child.bottom + child.translationY + outset
             if (bottom <= 0f || top >= clipBottom) continue
-            if (focusCenter == null) {
+            if (horizontalFadeWidth == 0f) {
                 if (top < topFadeEnd) return true
             } else if (child.left < horizontalFadeWidth || child.right > width - horizontalFadeWidth) {
                 return true
@@ -1403,9 +1450,10 @@ open class NativeLyricsView @JvmOverloads constructor(
         // AMLL measures the footer's distance from the focus as the row after the last lyric.
         val line = row.line ?: displayLines.size
         val latest = current?.latestHighlightedIndex ?: current?.scrollToIndex ?: line
+        val density = resources.displayMetrics.density
         val target = when {
-            lightweightMode || current == null || browsing || !inViewport || visuallyActive -> 0f
-            else -> amllBlurLevel(line, current, latest)
+            lightweightMode || !distanceBlurEnabled || current == null || browsing || !inViewport || visuallyActive -> 0f
+            else -> (amllBlurLevel(line, current, latest) + distanceBlurOffsetPx / density).coerceAtLeast(0f)
         }
         if (target != holder.blurTo) {
             holder.blurFrom = holder.blur
@@ -1418,8 +1466,7 @@ open class NativeLyricsView @JvmOverloads constructor(
         frameWork?.let { it.blurEases++ }
         holder.blur = if (fraction == 1f) holder.blurTo else
             holder.blurFrom + (holder.blurTo - holder.blurFrom) * eased
-        val radius = (holder.blur.coerceIn(0f, AMLL_MAX_BLUR) *
-            resources.displayMetrics.density * 10).roundToInt()
+        val radius = (holder.blur.coerceAtLeast(0f) * density * 10).roundToInt()
         if (holder.blurRadius != radius) {
             frameWork?.let { it.blurRadiusChanges++ }
             holder.blurRadius = radius
@@ -1547,6 +1594,7 @@ open class NativeLyricsView @JvmOverloads constructor(
             when (view) {
                 is LyricInkView -> {
                     view.setTypography(typography)
+                    view.refreshTypeface(typefaceRevision)
                     updateSpacing(view, position, document?.timing ?: "None")
                 }
                 is LyricInterludeView -> view.setTypography(typography)
@@ -1563,13 +1611,19 @@ open class NativeLyricsView @JvmOverloads constructor(
             } else 0
             val topMargin = when {
                 afterInterlude -> gapPadding - dp(LyricMotion.karaokeRowTopPaddingDp)
-                timing == "None" && position == 0 -> dp(30f)
+                timing == "None" && position > 0 -> {
+                    val line = rows[position].line
+                    if (line == null || displayLines[line].sectionBreakBefore) dp(18f) else 0
+                }
                 else -> 0
             }
             val bottomMargin = when {
                 position == itemCount - 1 -> 0
                 beforeInterlude -> gapPadding - dp(LyricMotion.karaokeRowBottomPaddingDp)
-                else -> dp(typography.lineSpacingDp ?: if (timing == "None") 40f else 20f)
+                else -> {
+                    val spacing = typography.lineSpacingDp ?: if (timing == "None") 14f else 20f
+                    dp((spacing + typography.lineSpacingOffsetDp).coerceAtLeast(0f))
+                }
             }
             if (params.topMargin != topMargin || params.bottomMargin != bottomMargin) {
                 params.topMargin = topMargin

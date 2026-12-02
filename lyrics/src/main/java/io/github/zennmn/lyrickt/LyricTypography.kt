@@ -15,7 +15,10 @@ public enum class InlinePronunciationLayout {
 /**
  * Optional host dimensions for [NativeLyricsView]. Null values use the built-in layout
  * for the current lyric type. Font sizes are in sp. Spacing and physical left/right
- * insets are in dp. Set annotation sizes for both voices, or override the backing voice.
+ * insets are in dp. [textSizeOffsetSp] adjusts the lead size and scales all lyric text
+ * proportionally. [lineSpacingOffsetDp] adjusts the resolved row spacing.
+ * [inheritBackgroundAnnotationSizes] lets the backing voice use explicitly set lead
+ * annotation sizes when it has no override of its own.
  * [inlinePronunciationLayout] applies to timed pronunciation in both voices.
  */
 public data class LyricTypography(
@@ -29,6 +32,9 @@ public data class LyricTypography(
     val backgroundTranslationTextSizeSp: Float? = null,
     val backgroundPronunciationTextSizeSp: Float? = null,
     val inlinePronunciationLayout: InlinePronunciationLayout = InlinePronunciationLayout.CENTERED,
+    val inheritBackgroundAnnotationSizes: Boolean = true,
+    val textSizeOffsetSp: Float = 0f,
+    val lineSpacingOffsetDp: Float = 0f,
 ) {
     init {
         require(listOfNotNull(mainTextSizeSp, backgroundTextSizeSp, translationTextSizeSp,
@@ -36,9 +42,19 @@ public data class LyricTypography(
             .all { it.isFinite() && it > 0f }) { "Lyric text sizes must be finite and positive" }
         require(listOfNotNull(lineSpacingDp, leftContentInsetDp, rightContentInsetDp)
             .all { it.isFinite() && it >= 0f }) { "Lyric spacing and insets must be finite and nonnegative" }
+        require(textSizeOffsetSp.isFinite() && lineSpacingOffsetDp.isFinite()) {
+            "Lyric typography offsets must be finite"
+        }
     }
 }
 
-internal fun LyricTypography.timedMainTextPx(metrics: DisplayMetrics): Float =
-    TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
-        (mainTextSizeSp ?: LyricMotion.karaokeMainSp).coerceAtLeast(1f), metrics)
+internal fun LyricTypography.scaleTextSize(sizeSp: Float, baseMainSp: Float): Float {
+    if (textSizeOffsetSp == 0f) return sizeSp
+    val scale = ((baseMainSp + textSizeOffsetSp) / baseMainSp).coerceAtLeast(.5f)
+    return (sizeSp * scale).coerceAtLeast(1f)
+}
+
+internal fun LyricTypography.timedMainTextPx(metrics: DisplayMetrics): Float {
+    val base = mainTextSizeSp ?: LyricMotion.karaokeMainSp
+    return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, scaleTextSize(base, base).coerceAtLeast(1f), metrics)
+}

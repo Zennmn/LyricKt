@@ -1,6 +1,8 @@
 package io.github.zennmn.lyrickt
 
 import android.app.Activity
+import android.content.Context
+import android.graphics.Typeface
 import android.os.SystemClock
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -69,6 +71,82 @@ class NativeLyricsTypographyTest {
     }
 
     @Test
+    fun textOffsetScalesEveryVoiceAndChangingOnlyInheritanceReflowsTheBackingAnnotations() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            val row = LyricInkView(host.get())
+            val typography = LyricTypography(
+                mainTextSizeSp = 40f,
+                backgroundTextSizeSp = 24f,
+                translationTextSizeSp = 24f,
+                pronunciationTextSizeSp = 20f,
+                textSizeOffsetSp = 10f,
+            )
+            row.setTypography(typography)
+            row.bind(line(), timing = "Word", credits = "", attribution = "", interlude = false,
+                translation = true, pronunciation = true, fontWeight = 0)
+            row.setLinePresentation(emphasized = true, snap = true, SystemClock.uptimeMillis(),
+                backgroundExpanded = true)
+            row.layoutForTest()
+
+            assertBlockSize(row, backing = false, sizeSp = 50f)
+            assertBlockSize(row, backing = true, sizeSp = 30f)
+            assertBlockSize(row, backing = false, translation = true, sizeSp = 30f)
+            assertBlockSize(row, backing = true, translation = true, sizeSp = 30f)
+            assertBlockSize(row, backing = false, pronunciation = true, sizeSp = 25f)
+            assertBlockSize(row, backing = true, pronunciation = true, sizeSp = 25f)
+
+            val independentBacking = typography.copy(inheritBackgroundAnnotationSizes = false)
+            row.setTypography(independentBacking)
+            row.layoutForTest()
+            assertBlockSize(row, backing = true, translation = true, sizeSp = 17.5f)
+            assertBlockSize(row, backing = true, pronunciation = true, sizeSp = 17.5f)
+
+            row.setTypography(independentBacking.copy(
+                backgroundTranslationTextSizeSp = 16f,
+                backgroundPronunciationTextSizeSp = 12f,
+                textSizeOffsetSp = -10f,
+            ))
+            row.layoutForTest()
+            assertBlockSize(row, backing = false, sizeSp = 30f)
+            assertBlockSize(row, backing = true, translation = true, sizeSp = 12f)
+            assertBlockSize(row, backing = true, pronunciation = true, sizeSp = 9f)
+        }
+    }
+
+    @Test
+    fun refreshingTheThemeTypefaceRebuildsThePausedSweepWithoutMovingPlayback() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            var font = Typeface.SANS_SERIF
+            val theme = object : LyricInkTheme by DefaultLyricInkTheme {
+                override fun typeface(context: Context, sizeSp: Float, weight: Int, exactWeight: Boolean): Typeface =
+                    font
+            }
+            val view = NativeLyricsView(host.get(), theme)
+            host.get().setContentView(view)
+            val paused = 2_600L
+            view.setSong(LyricSong(timing = "Word", duration = 5_000L, lines = listOf(longLine())),
+                positionMs = paused, playing = false)
+            view.layoutForTest()
+
+            val row = view.firstVisibleLyric() as LyricInkView
+            val before = row.sweepDistance(paused)
+            val focus = view.focusedAdapterPositionForTest()
+            assertEquals(font, row.block(backing = false).typeface)
+
+            font = Typeface.MONOSPACE
+            view.refreshTypeface()
+            view.layoutForTest()
+
+            val refreshed = view.firstVisibleLyric() as LyricInkView
+            assertEquals(font, refreshed.block(backing = false).typeface)
+            assertTrue(before != refreshed.sweepDistance(paused))
+            assertEquals(paused, refreshed.position)
+            assertEquals(paused, view.mediaPositionForTest())
+            assertEquals(focus, view.focusedAdapterPositionForTest())
+        }
+    }
+
+    @Test
     fun pausedTypographyChangeRewrapsAndRebuildsTheSweepAtTheSameMediaTime() {
         Robolectric.buildActivity(Activity::class.java).setup().use { host ->
             val row = LyricInkView(host.get())
@@ -112,15 +190,17 @@ class NativeLyricsTypographyTest {
             val clock = view.mediaPositionForTest()
             val focus = view.focusedAdapterPositionForTest()
 
-            view.setTypography(LyricTypography(
+            val typography = LyricTypography(
                 mainTextSizeSp = 41f,
                 backgroundTextSizeSp = 28f,
                 translationTextSizeSp = 25f,
                 pronunciationTextSizeSp = 22f,
                 lineSpacingDp = 35f,
+                lineSpacingOffsetDp = 5f,
                 leftContentInsetDp = 44f,
                 rightContentInsetDp = 28f,
-            ))
+            )
+            view.setTypography(typography)
             view.layoutForTest(width = 520)
 
             val reflowed = checkNotNull(view.findViewHolderForAdapterPosition(anchorPosition)).itemView
@@ -129,7 +209,14 @@ class NativeLyricsTypographyTest {
             assertEquals(focus, view.focusedAdapterPositionForTest())
             val first = checkNotNull(view.findViewHolderForAdapterPosition(anchorPosition)).itemView
             val second = checkNotNull(view.findViewHolderForAdapterPosition(anchorPosition + 1)).itemView
-            assertEquals(dp(view, 35f), (second.top - first.bottom).toFloat(), .01f)
+            assertEquals(dp(view, 40f), (second.top - first.bottom).toFloat(), .01f)
+
+            view.setTypography(typography.copy(lineSpacingOffsetDp = -45f))
+            view.layoutForTest(width = 520)
+
+            val firstWithNoGap = checkNotNull(view.findViewHolderForAdapterPosition(anchorPosition)).itemView
+            val secondWithNoGap = checkNotNull(view.findViewHolderForAdapterPosition(anchorPosition + 1)).itemView
+            assertEquals(firstWithNoGap.bottom, secondWithNoGap.top)
         }
     }
 
@@ -249,8 +336,10 @@ class NativeLyricsTypographyTest {
         val blocks = javaClass.getDeclaredField("blocks").apply { isAccessible = true }.get(this) as List<*>
         return blocks.map { value ->
             val block = checkNotNull(value)
+            val paint = block.field("paint") as TextPaint
             BlockProbe(
-                textSize = (block.field("paint") as TextPaint).textSize,
+                textSize = paint.textSize,
+                typeface = paint.typeface,
                 x = block.field("x") as Float,
                 lineCount = (block.field("layout") as StaticLayout).lineCount,
                 backing = block.field("backing") as Boolean,
@@ -309,6 +398,7 @@ class NativeLyricsTypographyTest {
 
     private data class BlockProbe(
         val textSize: Float,
+        val typeface: Typeface?,
         val x: Float,
         val lineCount: Int,
         val backing: Boolean,

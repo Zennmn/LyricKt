@@ -137,6 +137,27 @@ class NativeLyricsViewObstructionTest {
     }
 
     @Test
+    fun disablingViewportFadeSkipsTheMaskAndStillClipsTheBottomObstruction() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            val view = NativeLyricsView(host.get(), applyViewportFade = false)
+            host.get().setContentView(view)
+            view.resetFrameWorkCountersForTest()
+            view.setFocusCenter(500f)
+            view.setSong(annotatedSong(), positionMs = 2_000L, playing = false)
+            view.layoutForTest()
+            val row = checkNotNull(view.findViewHolderForAdapterPosition(0)).itemView
+            val top = (row.top + row.translationY).roundToInt()
+            assertTrue(view.frame().hasInk(top..<view.height))
+
+            view.setBottomObstruction((view.height - top).toFloat())
+            assertTrue(!view.frame().hasInk(top..<view.height))
+            val work = view.frameWorkCountersForTest()
+            assertEquals(0L, work.viewportShaderBuilds)
+            assertEquals(0L, work.fadeLayers)
+        }
+    }
+
+    @Test
     fun interludeDotsUseTheSameVisibleBottom() {
         Robolectric.buildActivity(Activity::class.java).setup().use { host ->
             val view = NativeLyricsView(host.get())
@@ -164,6 +185,31 @@ class NativeLyricsViewObstructionTest {
             val clipped = view.frame()
             assertTrue("upper half of the interlude dots disappeared", clipped.hasInk(0..<cut))
             assertTrue("interlude dots leak through the host controls", !clipped.hasInk(cut..<view.height))
+        }
+    }
+
+    @Test
+    fun changingOnlyTheTextOffsetResizesTheCurrentInterludeDotsAndSlot() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            val view = NativeLyricsView(host.get())
+            host.get().setContentView(view)
+            val future = LyricLine(12_000L, 14_000L, LyricVoice("future"))
+            view.setSong(LyricSong(timing = "Line", duration = 14_000L, lines = listOf(future)),
+                positionMs = 4_000L)
+            view.layoutForTest()
+            view.syncPlayback(6_500L, playing = false)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+
+            fun dots() = checkNotNull(view.findViewHolderForAdapterPosition(0)).itemView as LyricInterludeView
+            val height = dots().height
+            val paintedRows = dots().frame().paintedRows().size
+            assertTrue("initial interlude has no visible dots", paintedRows > 0)
+
+            view.setTypography(LyricTypography(textSizeOffsetSp = 17f))
+            view.layoutForTest()
+
+            assertTrue(dots().height > height)
+            assertTrue(dots().frame().paintedRows().size > paintedRows)
         }
     }
 
