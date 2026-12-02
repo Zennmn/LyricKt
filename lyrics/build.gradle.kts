@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "io.github.kid141252010.fantastic.lyrics"
+    namespace = "io.github.zennmn.lyrickt"
     compileSdk = 35
 
     defaultConfig {

@@ -1,10 +1,10 @@
 # Third-party notices
 
-Fantastic Lyrics as a whole is distributed under GNU Affero General Public License version 3 only (`AGPL-3.0-only`). See [LICENSE](LICENSE).
+LyricKt as a whole is distributed under GNU Affero General Public License version 3 only (`AGPL-3.0-only`). See [LICENSE](LICENSE).
 
 ## Apple Music-like Lyrics (AMLL)
 
-This version of Fantastic Lyrics (2026-11-30) contains modifications to AMLL Core. It adapts the AMLL source vendored by MusicPlus (`vendor/amll`) from TypeScript and browser animation APIs to Kotlin and Android. The adaptations include per-word lift and emphasis, interlude dots, lyric entry and highlighting rules, and text layout behavior. The Android implementation uses the host playback clock and Android views and drawing APIs.
+This version of LyricKt (2026-11-30) contains modifications to AMLL Core. It adapts the AMLL source vendored by MusicPlus (`vendor/amll`) from TypeScript and browser animation APIs to Kotlin and Android. The adaptations include per-word lift and emphasis, interlude dots, lyric entry and highlighting rules, and text layout behavior. The Android implementation uses the host playback clock and Android views and drawing APIs.
 
 AMLL Core is distributed under `AGPL-3.0-only`. See the [AMLL upstream project](https://github.com/amll-dev/applemusic-like-lyrics) and the [full license](LICENSE).
 

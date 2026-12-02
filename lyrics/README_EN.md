@@ -41,8 +41,8 @@ Call `mountLyrics` from a main-thread coroutine. Parsing and preparation run on 
 ```kotlin
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
-import io.github.kid141252010.fantastic.lyrics.NativeLyricsView
-import io.github.kid141252010.fantastic.lyrics.TtmlLyricsParser
+import io.github.zennmn.lyrickt.NativeLyricsView
+import io.github.zennmn.lyrickt.TtmlLyricsParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -101,7 +101,7 @@ While a preview is active, regular `syncPlayback` updates can keep running while
 | `NativeLyricsView(context, theme)` / `setFontWeight(weight)` | Optional. Implement `LyricInkTheme` to supply custom typefaces, row press backgrounds, and attribution icons. Distance blur requires Android 12 (API 31+). |
 | `onLyricLongPress` / `onUserScroll` | Optional callbacks. Long-press receives the original line start time and returns `true` if consumed; `onUserScroll` fires when dragging starts. |
 
-Source entry points: [NativeLyricsView](src/main/java/io/github/kid141252010/fantastic/lyrics/NativeLyricsView.kt), [TtmlLyricsParser](src/main/java/io/github/kid141252010/fantastic/lyrics/NativeTtmlParser.kt), and [LyricSong](src/main/java/io/github/kid141252010/fantastic/lyrics/LyricSong.kt).
+Source entry points: [NativeLyricsView](src/main/java/io/github/zennmn/lyrickt/NativeLyricsView.kt), [TtmlLyricsParser](src/main/java/io/github/zennmn/lyrickt/NativeTtmlParser.kt), and [LyricSong](src/main/java/io/github/zennmn/lyrickt/LyricSong.kt).
 
 Inline TTML Ruby annotations are parsed into `LyricToken.ruby`. When constructing `LyricSong` manually, each `LyricRuby` accepts optional `begin` and `end` timestamps in milliseconds. Plain romanization uses `pronunciation`.
 
@@ -110,7 +110,8 @@ Inline TTML Ruby annotations are parsed into `LyricToken.ruby`. When constructin
 For rotation, split-screen, or wide two-pane layouts, compute sizes for the current viewport and call `setTypography` on the main thread:
 
 ```kotlin
-import io.github.kid141252010.fantastic.lyrics.LyricTypography
+import io.github.zennmn.lyrickt.InlinePronunciationLayout
+import io.github.zennmn.lyrickt.LyricTypography
 
 lyricsView.setTypography(
     LyricTypography(
@@ -123,6 +124,7 @@ lyricsView.setTypography(
         rightContentInsetDp = 32f,
         backgroundTranslationTextSizeSp = 16f,
         backgroundPronunciationTextSizeSp = 16f,
+        inlinePronunciationLayout = InlinePronunciationLayout.CENTERED,
     ),
 )
 ```
@@ -136,5 +138,6 @@ lyricsView.setTypography(
 | `backgroundTranslationTextSizeSp` / `backgroundPronunciationTextSizeSp` | sp | Optional overrides for background annotations. Default to 14 for timed lyrics (15 for plain-text background translations). |
 | `lineSpacingDp` | dp | Extra spacing between rows: 20 for timed lyrics, 40 for plain text. |
 | `leftContentInsetDp` / `rightContentInsetDp` | dp | Physical left and right content insets: 32 each for timed lyrics, 16 each for plain text. |
+| `inlinePronunciationLayout` | enum | Column alignment for timed inline pronunciation: `CENTERED` by default, or `AMLL` to align to the column start with a shared vertical sweep. |
 
 Any omitted or `null` field keeps its default. Text sizes must be finite positive numbers; spacing and insets must be finite non-negative numbers. Existing rows are re-measured and re-wrapped immediately while preserving the visible anchor during manual browsing. Pass `LyricTypography()` to reset to defaults.

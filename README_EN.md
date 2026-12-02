@@ -69,6 +69,7 @@ For playback synchronization details, the full API reference, theming, and custo
 
 - [AMLL (Apple Music-like Lyrics)](https://github.com/amll-dev/applemusic-like-lyrics): Per-word motion, spring scrolling, interlude dots, highlighting rules, and text layout behavior are adapted from AMLL Core.
 - [bezier-easing](https://github.com/gre/bezier-easing): The cubic Bézier solver in `AmllWordMotion.kt` is adapted from bezier-easing.
+- [Fantastic-Android](https://github.com/kid141252010/Fantastic-Android)
 
 ## License
 

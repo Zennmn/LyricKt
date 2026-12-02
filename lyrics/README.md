@@ -41,8 +41,8 @@ dependencies {
 ```kotlin
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
-import io.github.kid141252010.fantastic.lyrics.NativeLyricsView
-import io.github.kid141252010.fantastic.lyrics.TtmlLyricsParser
+import io.github.zennmn.lyrickt.NativeLyricsView
+import io.github.zennmn.lyrickt.TtmlLyricsParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -101,7 +101,7 @@ suspend fun FrameLayout.mountLyrics(
 | `NativeLyricsView(context, theme)`、`setFontWeight(weight)` | 可选。实现 `LyricInkTheme` 自定义字体、点击态背景和译文来源图标。Android 12（API 31）及以上支持距离模糊。 |
 | `onLyricLongPress`、`onUserScroll` | 可选。长按回调收到原始行起点，返回 `true` 表示消费事件；手动拖动列表时触发 `onUserScroll`。 |
 
-源码入口：[NativeLyricsView](src/main/java/io/github/kid141252010/fantastic/lyrics/NativeLyricsView.kt)、[TtmlLyricsParser](src/main/java/io/github/kid141252010/fantastic/lyrics/NativeTtmlParser.kt)、[LyricSong](src/main/java/io/github/kid141252010/fantastic/lyrics/LyricSong.kt)。
+源码入口：[NativeLyricsView](src/main/java/io/github/zennmn/lyrickt/NativeLyricsView.kt)、[TtmlLyricsParser](src/main/java/io/github/zennmn/lyrickt/NativeTtmlParser.kt)、[LyricSong](src/main/java/io/github/zennmn/lyrickt/LyricSong.kt)。
 
 TTML 中的行内 Ruby 注音会解析到 `LyricToken.ruby`。直接构造 `LyricSong` 时，每个 `LyricRuby` 可选填 `begin` 和 `end`（毫秒）。普通音译继续使用 `pronunciation` 字段。
 
@@ -110,7 +110,8 @@ TTML 中的行内 Ruby 注音会解析到 `LyricToken.ruby`。直接构造 `Lyri
 旋转屏幕、分屏或宽屏双栏布局下，宿主可以按当前容器尺寸计算字号和边距并调用 `setTypography`：
 
 ```kotlin
-import io.github.kid141252010.fantastic.lyrics.LyricTypography
+import io.github.zennmn.lyrickt.InlinePronunciationLayout
+import io.github.zennmn.lyrickt.LyricTypography
 
 lyricsView.setTypography(
     LyricTypography(
@@ -123,6 +124,7 @@ lyricsView.setTypography(
         rightContentInsetDp = 32f,
         backgroundTranslationTextSizeSp = 16f,
         backgroundPronunciationTextSizeSp = 16f,
+        inlinePronunciationLayout = InlinePronunciationLayout.CENTERED,
     ),
 )
 ```
@@ -136,5 +138,6 @@ lyricsView.setTypography(
 | `backgroundTranslationTextSizeSp`、`backgroundPronunciationTextSizeSp` | sp | 和声注解独立字号。定时歌词默认均为 14，纯文本和声译文默认 15。 |
 | `lineSpacingDp` | dp | 歌词行之间的额外间距，定时歌词 20，纯文本 40。 |
 | `leftContentInsetDp`、`rightContentInsetDp` | dp | 左右内容边距，定时歌词各 32，纯文本各 16。 |
+| `inlinePronunciationLayout` | 枚举 | 逐字内联音译列内对齐方式，默认 `CENTERED`（居中）；`AMLL` 向列起点对齐并与音译共享同一条竖直扫字线。 |
 
 省略或传 `null` 的字段沿用默认值。字号须为有限正数，间距和边距须为有限非负数。更新后会立即重新测量和换行，手动浏览时保留当前可见锚点；恢复默认直接传 `LyricTypography()`。
