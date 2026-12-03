@@ -292,6 +292,41 @@ class ContiguousReadingSweepTest {
     }
 
     @Test
+    fun spacedMergedSpanKeepsItsFullInlineReadingWhenSegmentCountsDiffer() {
+        val row = inlineRow(spacedMergedSpanLine(), readingSize = 16f)
+        val body = row.lyricRows(pronunciation = false).single()
+        val reading = row.lyricRows(pronunciation = true).single()
+
+        assertEquals(listOf("想问你", "在", MERGED_TEXT, "奈", "吧"), body.map { it.text })
+        assertEquals(listOf("xiang wen ni", "zai", MERGED_READING, "nai", "ba"), reading.map { it.text })
+        assertAbove(listOf(body), listOf(reading))
+        assertEquals(body[2].bounds.centerX(), reading[2].bounds.centerX(), 1f)
+        assertNull(field(row, "mainReadingSweep"))
+
+        val mergedBlock = row.blocks().single { field(it, "text") == MERGED_TEXT }
+        val layout = field(mergedBlock, "layout") as StaticLayout
+        val spaceWidth = layout.paint.measureText(" ")
+        assertEquals(spaceWidth, body[2].bounds.left - body[1].bounds.right, 1f)
+        assertEquals(2 * spaceWidth, body[3].bounds.left - body[2].bounds.right, 1f)
+    }
+
+    @Test
+    fun overwideSpacedMergedSpanFlowsWithOtherWordsAndBothTracksSweep() {
+        val row = inlineRow(spacedMergedSpanLine(), width = 244, readingSize = 16f)
+        val body = row.lyricRows(pronunciation = false)
+        val reading = row.lyricRows(pronunciation = true)
+
+        assertNotNull(field(row, "mainReadingSweep"))
+        assertAbove(body, reading)
+        val originals = body.flatten()
+        val readings = reading.flatten()
+        assertEquals("想问你在哪如今只剩无奈吧", originals.joinToString("") { it.text })
+        assertEquals("xiang wen ni zai $MERGED_READING nai ba", readings.joinToString(" ") { it.text })
+        assertSweepProgress(row, originals.single { it.text == "哪" }.bounds, originals.single { it.text == "无" }.bounds)
+        assertSweepProgress(row, readings.single { it.text == "na" }.bounds, readings.single { it.text == "wu" }.bounds)
+    }
+
+    @Test
     fun separatedKanaReadingsKeepUntimedTokensInTextOrder() {
         val longReading = "あいうえおかきくけこ".repeat(3)
         val rubyText = "まんなか"
@@ -412,6 +447,16 @@ class ContiguousReadingSweepTest {
         )), duetRightAligned = duetRightAligned, narrow = duetRightAligned,
     )
 
+    private fun spacedMergedSpanLine(): LyricLine = LyricLine(
+        1_000L, 4_500L, LyricVoice(tokens = listOf(
+            LyricToken(1_000L, 1_650L, "想问你", pronunciation = "xiang wen ni"),
+            LyricToken(1_650L, 2_000L, "在", pronunciation = "zai"),
+            LyricToken(2_000L, 3_500L, " $MERGED_TEXT ", spaceAfter = true, pronunciation = MERGED_READING),
+            LyricToken(3_500L, 4_000L, "奈", pronunciation = "nai"),
+            LyricToken(4_000L, 4_500L, "吧", pronunciation = "ba"),
+        )),
+    )
+
     private fun flowRow(line: LyricLine, backgroundAbove: Boolean = false) =
         inlineRow(line, width = 400, readingSize = 18f, backgroundAbove = backgroundAbove)
 
@@ -515,6 +560,8 @@ class ContiguousReadingSweepTest {
     private companion object {
         const val LONG_CJK = "从小他就住在士林区外双溪的山腰"
         const val LONG_READING = "cong xiao ta jiu zhu zai shi lin qu wai shuang xi de shan yao"
+        const val MERGED_TEXT = "哪 如今只剩无"
+        const val MERGED_READING = "na ru jin zhi sheng wu"
         const val READING_SIZE_SP = 26f
         const val ALPHA_TOLERANCE = 10
     }

@@ -916,6 +916,18 @@ internal class LyricInkView(
             val readings = if (showReading) original.pronunciation.trim().split(wordSpace)
                 .filter(String::isNotBlank) else emptyList()
             val textParts = parts.count { it.isNotBlank() }
+            if (showReading && textParts > 1 && readings.isNotEmpty() && readings.size != textParts) {
+                // The full reading belongs to the original span when segment counts differ.
+                val leading = parts.first().takeIf(String::isBlank).orEmpty()
+                val trailing = parts.last().takeIf(String::isBlank).orEmpty()
+                if (leading.isNotEmpty()) add(LyricToken(original.begin, original.begin, leading))
+                val text = original.text.substring(leading.length, original.text.length - trailing.length)
+                add(original.copy(text = text, spaceAfter = original.spaceAfter && trailing.isEmpty()))
+                if (trailing.isNotEmpty()) {
+                    add(LyricToken(original.end, original.end, trailing, spaceAfter = original.spaceAfter))
+                }
+                continue
+            }
             val duration = (original.end - original.begin).coerceAtLeast(0L)
             val unit = duration.toDouble() / original.text.count { !isSpace(it) }
             val offset = size
