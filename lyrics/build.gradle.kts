@@ -25,6 +25,7 @@ android {
 }
 
 dependencies {
+    implementation("com.google.budoux:budoux:0.10.5")
     api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("androidx.core:core-ktx:1.15.0")
     api("androidx.recyclerview:recyclerview:1.3.2")

@@ -37,12 +37,21 @@ Place `lyrics-release.aar` under your app module's `libs/` directory. Local AAR 
 ```kotlin
 dependencies {
     implementation(files("libs/lyrics-release.aar"))
+    implementation("com.google.budoux:budoux:0.10.5")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
 }
 ```
+
+## Line wrapping
+
+ICU identifies line breaks and BudouX analyzes Chinese, Japanese and Thai phrases offline. Among layouts with the fewest rows, main lyrics favor balanced widths, translations favor intact phrases and readings favor spaces. Timed lyrics wrap between eligible columns. Oversized text and Ruby annotations can also wrap within a column while retaining their original timing.
+
+Call `NativeLyricsView.prepareSong(song)` on a worker thread to prepare breaks before display. Songs set on the UI thread initially use cached breaks or ICU. Once attached, the view finishes phrase analysis in the background and refreshes the layout. If a model is unavailable, the remaining models or ICU handle that language.
+
+Optionally call `lyricsView.setProtectedPhrases(listOf("周杰伦", "New York"))` to keep phrases together when they fit. Matching is exact and case-sensitive. Each call replaces the list for that view. Pass `emptyList()` to clear it.
 
 ## Basic Usage
 
