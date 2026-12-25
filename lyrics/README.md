@@ -75,9 +75,9 @@ suspend fun FrameLayout.mountLyrics(
 | 进度采样、开始播放、暂停或缓冲变化 | `syncPlayback(positionMs, playing)`。默认由组件在两次上报之间推进内部时钟。 |
 | 播放时由宿主提供逐帧位置（可选） | 设置 `playbackPositionReader`，回调返回播放器的毫秒位置。返回 `null` 时保持当前歌词位置。播放状态和跳转继续通过对应方法上报。 |
 | 逐字渲染提前量 | `wordLeadMs` 默认为 0 毫秒。正值让逐字动画提前，不改变行聚焦、间奏或跳转目标。 |
-| 歌词整体偏移 | `lyricOffsetMs` 默认为 0 毫秒。正值延后，负值提前。宿主可从 `LyricSong.audioOffsets` 选取适用值，切歌或切换音频格式时重新设置。播放进度和跳转仍使用原始媒体时间。 |
+| 歌词整体偏移 | `lyricOffsetMs` 默认为 0 毫秒。正值延后，负值提前；修改后会自动刷新渲染。宿主可从 `LyricSong.audioOffsets` 选取适用值，切歌或切换音频格式时重新设置。播放进度仍使用媒体时间；点击和长按回调自动换算为 `(line.begin + lyricOffsetMs).coerceAtLeast(0L)`。 |
 | 单曲循环或外部跳转（当前无预览） | `syncPlayback(positionMs, playing, discontinuity = true)`。 |
-| 用户点击歌词 | `onSeek(targetMs)` 回调原始歌词行起点，组件已切到预览状态，宿主执行一次播放器跳转。 |
+| 用户点击歌词 | `onSeek(targetMs)` 回调换算后的目标媒体时间 `(line.begin + lyricOffsetMs).coerceAtLeast(0L)`，组件已切到预览状态，宿主执行一次播放器跳转。 |
 | 拖动宿主进度条 | `previewSeek(targetMs)` 更新预览位置。松手后由宿主执行跳转，取消拖动时用实际位置结束预览。 |
 | 跳转完成 | `confirmSeek(actualPositionMs, playing, requestedPositionMs = targetMs)`，传入播放器接受跳转后的实际位置和对应请求目标。 |
 | 跳转失败或取消拖动 | `confirmSeek(actualPositionMs, playing)` 恢复到实际位置。宿主需要确保结束的是最新一次请求。 |
@@ -96,6 +96,7 @@ suspend fun FrameLayout.mountLyrics(
 | `setPreparedSong(prepared, positionMs, playing)`、`replacePreparedSong(prepared)` | 在主线程安装或替换已预处理的歌词。 |
 | `showAnnotations(translation, pronunciation)` | 分别控制译文与音译的显示。 |
 | `setLightweightMode(enabled)` | 关闭距离模糊和装饰动效，保留逐字扫光。 |
+| `setMotionPaused(paused)` | 暂停或恢复帧轮询、动效、滚动弹簧与点句预览超时，保持当前画面；显式进度上报和排版变更仍会生效。 |
 | `setDistanceBlur(enabled, offsetPx)` | 独立控制距离模糊，并以像素增减模糊半径。默认启用，偏移为 0。需要 Android 12（API 31）或更新版本。 |
 | `setTypography(value)` | 自定义字号、行距和左右边距，立即触发重排。 |
 | `setFocusCenter(centerPx)` | 指定相对 View 顶部的焦点纵坐标（例如双栏页面里对齐封面中心）。传 `null` 使用竖屏默认位置。 |
@@ -103,7 +104,7 @@ suspend fun FrameLayout.mountLyrics(
 | `setBottomObstruction(insetPx)` | 传入底部被播放控件遮挡的像素高度，歌词和间奏会按 `height - insetPx` 裁切。传 `0` 恢复。 |
 | `NativeLyricsView(context, theme, applyViewportFade)` | 可选。实现 `LyricInkTheme` 自定义字体、点击态背景和译文来源图标。边缘渐隐默认启用，宿主自带渐隐时可传 `false`。 |
 | `setFontWeight(weight)`、`refreshTypeface()` | 设置字重。主题字体加载完成或替换后调用 `refreshTypeface()`，以当前播放状态重新排版。 |
-| `onLyricLongPress`、`onUserScroll` | 可选。长按回调收到原始行起点，返回 `true` 表示消费事件；手动拖动列表时触发 `onUserScroll`。 |
+| `onLyricLongPress`、`onUserScroll` | 可选。长按回调收到换算后的媒体时间 `(line.begin + lyricOffsetMs).coerceAtLeast(0L)`，返回 `true` 表示消费事件；手动拖动列表时触发 `onUserScroll`。 |
 
 源码入口：[NativeLyricsView](src/main/java/io/github/zennmn/lyrickt/NativeLyricsView.kt)、[TtmlLyricsParser](src/main/java/io/github/zennmn/lyrickt/NativeTtmlParser.kt)、[LyricSong](src/main/java/io/github/zennmn/lyrickt/LyricSong.kt)。
 

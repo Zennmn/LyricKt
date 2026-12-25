@@ -23,6 +23,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.roundToInt
@@ -31,6 +32,117 @@ import kotlin.math.sqrt
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class NativeLyricsViewTest {
+    @Test
+    fun suspendedViewportLaysOutAndBlursRowsWithoutReadingTheClockUntilResumed() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            val view = NativeLyricsView(host.get(), applyViewportFade = false)
+            host.get().setContentView(FrameLayout(host.get()).apply {
+                addView(view, FrameLayout.LayoutParams(680, 1000))
+            })
+            val lines = List(40) { index ->
+                val start = index * 2_000L
+                val word = LyricToken(start, start + 1_800, "line $index")
+                LyricLine(start, word.end, LyricVoice(word.text, tokens = listOf(word)))
+            }
+            var clock = 4_400L
+            var reads = 0
+            view.playbackPositionReader = { reads++; clock }
+            view.setMotionPaused(true)
+            view.setViewport(500f, LyricTypography())
+            view.setDistanceBlur(true, 0)
+            view.setPreparedSong(NativeLyricsView.prepareSong(LyricSong(timing = "Word", duration = 80_000L, lines = lines)),
+                clock, playing = true)
+            view.layoutForTest()
+            assertEquals(2, view.focusedAdapterPositionForTest())
+            val focused = view.row(2)
+            val blur = view.blurRadiusTenthsAt(3)
+            assertTrue(blur > 0)
+            assertEquals(0, view.blurRadiusTenthsAt(2))
+            assertEquals(4_400L, focused.position)
+
+            view.syncPlayback(4_820L, playing = true)
+            assertEquals(4_820L, focused.position)
+            view.resetFrameWorkCountersForTest()
+            clock = 5_120L
+            val looper = shadowOf(Looper.getMainLooper())
+            looper.idleFor(Duration.ofMillis(600))
+            assertEquals(0, reads)
+            assertEquals(0L, view.frameWorkCountersForTest().frames)
+            assertEquals(0L, view.frameWorkCountersForTest().rowBinds)
+            assertEquals(4_820L, focused.position)
+            assertEquals(blur, view.blurRadiusTenthsAt(3))
+
+            view.setMotionPaused(false)
+            view.syncPlayback(clock, playing = true)
+            // The live clock keeps re-posting frames. Step one frame as in the other playing-clock tests.
+            view.runSingleFrameForTest()
+            assertTrue(reads > 0)
+            assertEquals(clock, focused.position)
+            assertEquals(blur, view.blurRadiusTenthsAt(3))
+            assertEquals(0, view.blurRadiusTenthsAt(2))
+        }
+    }
+
+    @Test
+    fun suspendedViewportStopsPendingSeekAndRowFramesUntilItsLivePositionIsApplied() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            val view = NativeLyricsView(host.get(), applyViewportFade = false)
+            host.get().setContentView(view)
+            view.setSong(song("first"), 1_600L)
+            view.layoutForTest()
+            view.onSeek = {}
+            assertTrue(view.row().performClick())
+            view.layoutForTest()
+            assertEquals(1_000L, view.row().position)
+
+            view.setMotionPaused(true)
+            view.resetFrameWorkCountersForTest()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(9))
+            assertEquals(0L, view.frameWorkCountersForTest().frames)
+            assertTrue(view.row().motionPaused)
+            assertFalse(view.row().reduceMotion)
+            assertEquals(1_000L, view.row().position)
+
+            view.confirmSeek(1_900L, playing = false)
+            assertEquals(1_900L, view.row().position)
+            view.setMotionPaused(false)
+            view.runSingleFrameForTest()
+            assertFalse(view.row().motionPaused)
+            assertFalse(view.row().reduceMotion)
+        }
+    }
+
+    @Test
+    fun pausedOffsetRefreshesInkAndTapAndLongPressUseMediaTime() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            val view = NativeLyricsView(host.get())
+            host.get().setContentView(view)
+            val seeks = mutableListOf<Long>()
+            var pressed = -1L
+            view.onSeek = { seeks.add(it) }
+            view.onLyricLongPress = { pressed = it; true }
+            view.setSong(song("first"), 1_600L)
+            view.layoutForTest()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+            view.lyricOffsetMs = 300L
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(40))
+            assertEquals(1_300L, view.row().position)
+            assertTrue(seeks.isEmpty())
+            assertTrue(view.row().performLongClick())
+            assertEquals(1_300L, pressed)
+            view.row().performClick()
+            view.layoutForTest()
+            assertEquals(listOf(1_300L), seeks)
+            assertEquals(1_000L, view.row().position)
+            view.confirmSeek(1_330L, false, requestedPositionMs = seeks.single())
+            view.layoutForTest()
+            assertEquals(1_030L, view.row().position)
+            view.lyricOffsetMs = -1_500L
+            view.row().performClick()
+            assertEquals(0L, seeks.last())
+        }
+    }
+
     @Test
     fun seekPreviewIgnoresStaleSamplesAndSurvivesSameSongReplacement() {
         Robolectric.buildActivity(Activity::class.java).setup().use { host ->
@@ -104,6 +216,125 @@ class NativeLyricsViewTest {
             org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(100))
             view.runSingleFrameForTest()
             assertEquals(1_610L, view.row().position)
+        }
+    }
+
+    @Test
+    fun aStoppedTailConfirmsARepeatAndResumesReadingWordTime() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            val view = host.get().lyricsViewport(280)
+            val end = 20_000L
+            var sourcePosition = end
+            val posted = view.javaClass.getDeclaredField("framePosted").apply { isAccessible = true }
+            val frame = view.javaClass.getDeclaredField("animateFrame").apply { isAccessible = true }.get(view) as Runnable
+            fun advanceFrame(ms: Long) {
+                assertTrue(posted.getBoolean(view))
+                view.removeCallbacks(frame)
+                ShadowSystemClock.advanceBy(Duration.ofMillis(ms))
+                frame.run()
+            }
+
+            view.playbackPositionReader = { sourcePosition }
+            view.setLightweightMode(true)
+            view.setSong(longSong(), end, playing = true, allowBackwardCorrection = true)
+            view.layoutForTest(280)
+            assertFalse(posted.getBoolean(view))
+
+            sourcePosition = 0L
+            view.syncPlayback(sourcePosition, playing = true)
+            advanceFrame(220L)
+            assertEquals(end, view.row(9).position)
+            assertFalse(posted.getBoolean(view))
+
+            sourcePosition = 300L
+            view.syncPlayback(sourcePosition, playing = true)
+            advanceFrame(64L)
+            assertEquals(end, view.row(9).position)
+            sourcePosition = end - 70L
+            advanceFrame(160L)
+            assertEquals(end, view.row(9).position)
+            assertFalse(posted.getBoolean(view))
+
+            sourcePosition = 220L
+            view.syncPlayback(sourcePosition, playing = true)
+            advanceFrame(64L)
+            assertEquals(9, view.focusedAdapterPositionForTest())
+            sourcePosition = 420L
+            advanceFrame(100L)
+            view.layoutNowForTest(280)
+            assertEquals(0, view.focusedAdapterPositionForTest())
+            assertEquals(420L, view.row(0).position)
+
+            sourcePosition = 780L
+            advanceFrame(64L)
+            assertEquals(780L, view.row(0).position)
+            assertEquals(1f, view.row(0).alphaAt(SystemClock.uptimeMillis()), .001f)
+        }
+    }
+
+    @Test
+    fun aConfirmedPushedRewindClearsBrowsingAtTheTail() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            val view = host.get().lyricsViewport(280)
+            view.setSong(longSong(), 20_000L, playing = true, allowBackwardCorrection = true)
+            view.layoutForTest(280)
+            view.browseToForTest(5)
+
+            view.syncPlayback(200L, playing = true)
+            view.runSingleFrameForTest()
+            assertTrue(view.isBrowsingForTest())
+
+            ShadowSystemClock.advanceBy(Duration.ofMillis(150))
+            view.syncPlayback(350L, playing = true)
+            view.runSingleFrameForTest()
+            view.layoutNowForTest(280)
+            assertFalse(view.isBrowsingForTest())
+            assertEquals(0, view.focusedAdapterPositionForTest())
+            assertEquals(350L, view.row(0).position)
+        }
+    }
+
+    @Test
+    fun pausedScrubsRebuildGapFocusAndRealignTheSameLyricAfterBrowsing() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            val view = host.get().lyricsViewport(280)
+            val center = 140f
+            val looper = shadowOf(Looper.getMainLooper())
+            val song = longSong().let { it.copy(lines = it.lines.take(3) + it.lines.drop(7)) }
+            view.setFocusCenter(center)
+            view.setSong(song, 500L)
+            view.layoutForTest(280)
+
+            fun scrub(position: Long) {
+                view.confirmSeek(position, playing = false)
+                view.layoutForTest(280)
+                looper.idleFor(Duration.ofSeconds(2))
+            }
+            fun assertCentered(index: Int) {
+                val focus = checkNotNull(view.findViewHolderForAdapterPosition(index)).itemView
+                assertEquals(index, view.focusedAdapterPositionForTest())
+                assertEquals(center, focus.y + focus.height * .5f, 1f)
+            }
+
+            scrub(3_900L)
+            assertCentered(2)
+            view.browseToForTest(2, offset = 40)
+            val displaced = view.row(2)
+            assertTrue(abs(center - (displaced.y + displaced.height * .5f)) > 10f)
+            scrub(4_200L)
+            assertFalse(view.isBrowsingForTest())
+            assertCentered(2)
+            view.confirmSeek(4_250L, playing = false)
+            view.runSingleFrameForTest()
+            assertCentered(2)
+            assertEquals(0f, view.row(2).translationY, .001f)
+
+            scrub(9_000L)
+            assertTrue(view.findViewHolderForAdapterPosition(3)?.itemView is LyricInterludeView)
+            assertCentered(3)
+            scrub(2_400L)
+            assertCentered(1)
+            assertEquals(2_400L, view.row(1).position)
         }
     }
 

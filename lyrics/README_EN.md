@@ -75,9 +75,9 @@ All timestamps are in milliseconds on the same media timeline. View methods and 
 | Position sample, play, pause, or buffering change | `syncPlayback(positionMs, playing)`. By default, the view advances its own clock between samples. |
 | Host position on each playing frame (optional) | Set `playbackPositionReader` to a callback that returns the player position in milliseconds. Return `null` to hold the displayed position. Continue reporting playback state and seeks through their corresponding methods. |
 | Word animation lead | `wordLeadMs` defaults to 0 ms. Positive values advance word animations without changing line focus, interludes, or seek targets. |
-| Overall lyric offset | `lyricOffsetMs` defaults to 0 ms. Positive values delay lyrics and negative values advance them. The host can select a value from `LyricSong.audioOffsets` and should update it when the track or audio format changes. Keep playback samples and seeks in original media time. |
+| Overall lyric offset | `lyricOffsetMs` defaults to 0 ms. Positive values delay lyrics and negative values advance them; updating it automatically refreshes rendering. The host can select a value from `LyricSong.audioOffsets` and should update it when the track or audio format changes. Playback samples stay in media time, while tap and long-press callbacks return the shifted media time `(line.begin + lyricOffsetMs).coerceAtLeast(0L)`. |
 | Track loop or external seek (no active preview) | `syncPlayback(positionMs, playing, discontinuity = true)`. |
-| User taps a lyric line | `onSeek(targetMs)` receives the original line start time. The view enters seek preview automatically; trigger a player seek in the host. |
+| User taps a lyric line | `onSeek(targetMs)` receives the shifted target media time `(line.begin + lyricOffsetMs).coerceAtLeast(0L)`. The view enters seek preview automatically; trigger a player seek in the host. |
 | User drags host seek bar | `previewSeek(targetMs)` updates the preview position. Execute the seek on release, or end the preview with the actual position if cancelled. |
 | Seek accepted by player | `confirmSeek(actualPositionMs, playing, requestedPositionMs = targetMs)` with the player's reported position and the requested target. |
 | Seek failed or scrub cancelled | `confirmSeek(actualPositionMs, playing)` to return to the real position. Ensure you only finish the latest request. |
@@ -96,6 +96,7 @@ While a preview is active, regular `syncPlayback` updates can keep running while
 | `setPreparedSong(prepared, positionMs, playing)` / `replacePreparedSong(prepared)` | Installs or replaces a pre-prepared song on the main thread. |
 | `showAnnotations(translation, pronunciation)` | Toggles translation and pronunciation lines independently. |
 | `setLightweightMode(enabled)` | Disables distance blur and decorative motion while keeping word sweep. |
+| `setMotionPaused(paused)` | Pauses or resumes frame polling, animations, scroll springs, and tap-preview expiry while holding the current presentation; explicit playback samples and layout updates still apply. |
 | `setDistanceBlur(enabled, offsetPx)` | Toggles distance blur and adjusts its radius in pixels. Enabled by default with a zero offset. Requires Android 12 (API 31) or newer. |
 | `setTypography(value)` | Overrides text sizes, row spacing, and horizontal insets, reflowing the current lyrics immediately. |
 | `setFocusCenter(centerPx)` | Sets the focus Y coordinate in pixels relative to the view top (e.g., to align with album art in a two-pane layout). Pass `null` for the default portrait anchor. |
@@ -103,7 +104,7 @@ While a preview is active, regular `syncPlayback` updates can keep running while
 | `setBottomObstruction(insetPx)` | Clips lyrics and interludes above bottom overlay controls (`height - insetPx`). Pass `0` to restore full height. |
 | `NativeLyricsView(context, theme, applyViewportFade)` | Implement `LyricInkTheme` to supply custom typefaces, row press backgrounds, and attribution icons. Edge fading is enabled by default. Pass `false` when the host supplies its own fade. |
 | `setFontWeight(weight)` / `refreshTypeface()` | Sets the font weight. Call `refreshTypeface()` after the theme loads or replaces a font to reflow the rows at the current playback state. |
-| `onLyricLongPress` / `onUserScroll` | Optional callbacks. Long-press receives the original line start time and returns `true` if consumed; `onUserScroll` fires when dragging starts. |
+| `onLyricLongPress` / `onUserScroll` | Optional callbacks. Long-press receives the shifted media time `(line.begin + lyricOffsetMs).coerceAtLeast(0L)` and returns `true` if consumed; `onUserScroll` fires when dragging starts. |
 
 Source entry points: [NativeLyricsView](src/main/java/io/github/zennmn/lyrickt/NativeLyricsView.kt), [TtmlLyricsParser](src/main/java/io/github/zennmn/lyrickt/NativeTtmlParser.kt), and [LyricSong](src/main/java/io/github/zennmn/lyrickt/LyricSong.kt).
 
