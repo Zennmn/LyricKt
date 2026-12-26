@@ -22,6 +22,14 @@ public interface LyricInkTheme {
         exactWeight: Boolean,
     ): Typeface?
 
+    /** Optional per-code-point override for hosts that provide an ordered font stack. */
+    public fun typefaceForCodePoint(
+        context: Context,
+        codePoint: Int,
+        weight: Int,
+        exactWeight: Boolean,
+    ): Typeface? = null
+
     public fun rowPressBackground(context: Context): Drawable?
 
     public fun attributionBadge(context: Context): Drawable?

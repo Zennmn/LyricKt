@@ -21,12 +21,14 @@ import android.os.Build
 import android.os.SystemClock
 import android.os.Trace
 import android.text.Layout
+import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.style.AlignmentSpan
+import android.text.style.MetricAffectingSpan
 import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.View
@@ -110,6 +112,35 @@ internal class LyricInkView(
         val grouped: Boolean, val total: Int, val mainSource: String, val rubySource: String,
         var wrapped: Boolean = false,
     )
+
+    private class LyricTextPaint(flags: Int) : TextPaint(flags) {
+        constructor(source: TextPaint) : this(source.flags) {
+            set(source)
+        }
+
+        var fontStackWeight: Int = 400
+        var fontStackExact: Boolean = false
+
+        fun withTypeface(value: Typeface): LyricTextPaint {
+            val weight = fontStackWeight
+            val exact = fontStackExact
+            return LyricTextPaint(this).apply {
+                typeface = value
+                fontStackWeight = weight
+                fontStackExact = exact
+            }
+        }
+    }
+
+    private class FontSpan(val fontTypeface: Typeface) : MetricAffectingSpan() {
+        override fun updateDrawState(paint: TextPaint) {
+            paint.typeface = fontTypeface
+        }
+
+        override fun updateMeasureState(paint: TextPaint) {
+            paint.typeface = fontTypeface
+        }
+    }
 
     private class ScalarSpring(initial: Float) {
         private data class Target(val value: Float, val at: Long, val parameters: LyricSpring.Parameters, val units: Float)
@@ -836,17 +867,63 @@ internal class LyricInkView(
 
     private fun currentAlpha(now: Long): Float = mainInk.sample(now)
 
-    private fun lyricPaint(size: Float, weight: Int, customize: Boolean = true): TextPaint {
+    private fun lyricPaint(size: Float, weight: Int, customize: Boolean = true): LyricTextPaint {
         val custom = if (customize) lyricFontWeight else 0
         val actualWeight = if (custom == 0) weight else custom
-        return TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        val exact = custom != 0
+        return LyricTextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             color = Color.WHITE
             textSize = sp(size)
-            typeface = theme.typeface(context, size, actualWeight, exactWeight = custom != 0)
+            fontStackWeight = actualWeight
+            fontStackExact = exact
+            typeface = theme.typeface(context, size, actualWeight, exactWeight = exact)
                 ?: if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, actualWeight, false)
             else Typeface.create(if (actualWeight in 500..699) "sans-serif-medium" else "sans-serif",
                 if (actualWeight >= 700) Typeface.BOLD else Typeface.NORMAL)
         }
+    }
+
+    private fun applyFontStack(text: CharSequence, paint: LyricTextPaint): CharSequence {
+        var result: SpannableString? = null
+        var runStart = -1
+        var runTypeface: Typeface? = null
+        fun flush(end: Int) {
+            val typeface = runTypeface ?: return
+            if (runStart < 0 || runStart >= end) return
+            val spanned = result ?: SpannableString.valueOf(text).also { result = it }
+            spanned.setSpan(FontSpan(typeface), runStart, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        var index = 0
+        while (index < text.length) {
+            val codePoint = Character.codePointAt(text, index)
+            val next = index + Character.charCount(codePoint)
+            val typeface = theme.typefaceForCodePoint(
+                context, codePoint, paint.fontStackWeight, paint.fontStackExact,
+            )
+            if (typeface !== runTypeface) {
+                flush(index)
+                runStart = index
+                runTypeface = typeface
+            }
+            index = next
+        }
+        flush(text.length)
+        return result ?: text
+    }
+
+    private fun fontRunEnd(layout: StaticLayout, at: Int, limit: Int): Int {
+        val text = layout.text as? Spanned ?: return limit
+        val spans = text.getSpans(at, (at + 1).coerceAtMost(text.length), FontSpan::class.java)
+        val span = spans.firstOrNull { text.getSpanStart(it) <= at && at < text.getSpanEnd(it) }
+        return span?.let { minOf(limit, text.getSpanEnd(it)) } ?: limit
+    }
+
+    private fun fontPaintFor(block: Block, start: Int, end: Int): TextPaint {
+        val text = block.layout.text as? Spanned ?: return block.paint
+        val span = text.getSpans(start, end, FontSpan::class.java)
+            .firstOrNull { text.getSpanStart(it) <= start && end <= text.getSpanEnd(it) }
+            ?: return block.paint
+        return (block.paint as? LyricTextPaint)?.withTypeface(span.fontTypeface) ?: block.paint
     }
 
     private fun baseMainTextSize(): Float =
@@ -914,7 +991,8 @@ internal class LyricInkView(
                 }
             }
         } else text
-        val builder = StaticLayout.Builder.obtain(layoutText, 0, layoutText.length, paint, width)
+        val source = if (paint is LyricTextPaint) applyFontStack(layoutText, paint) else layoutText
+        val builder = StaticLayout.Builder.obtain(source, 0, source.length, paint, width)
             .setAlignment(alignment(0, text.length))
             .setTextDirection(direction)
             .setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED)
@@ -1753,10 +1831,10 @@ internal class LyricInkView(
                 }
                 val rtl = layout.isRtlCharAt(at)
                 if (at >= runEnd) runEnd = textRunEnd(layout, text, at, limit, rtl)
-                val end = if (iterator == null) runEnd else {
+                val end = fontRunEnd(layout, at, if (iterator == null) runEnd else {
                     val boundary = iterator.following(at)
                     if (boundary > at) minOf(boundary, runEnd) else runEnd
-                }
+                })
                 layout.getSelectionPath(at, end, glyphPath)
                 if (row + 1 < layout.lineCount && end == layout.getLineStart(row + 1)) {
                     // A soft-wrap selection also covers the blank edges of both lines.
@@ -1770,7 +1848,7 @@ internal class LyricInkView(
                 val animated = token.isTimed && floating
                 val shadowRadius = (emphasis?.timing?.blur ?: 0f) * .3f * block.paint.textSize
                 val ink = glyphInk.get(
-                    text, at, end, rtl, block.paint, glyphBounds.left, glyphBounds.width(),
+                    text, at, end, rtl, fontPaintFor(block, at, end), glyphBounds.left, glyphBounds.width(),
                     band.top, band.bottom, band.baseline, shadowRadius,
                 )
                 val glyph = Glyph(glyphBounds.left, glyphBounds.width(),
