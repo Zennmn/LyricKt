@@ -100,6 +100,7 @@ suspend fun FrameLayout.mountLyrics(
 | `setDistanceBlur(enabled, offsetPx)` | 独立控制距离模糊，并以像素增减模糊半径。默认启用，偏移为 0。需要 Android 12（API 31）或更新版本。 |
 | `setTypography(value)` | 自定义字号、行距和左右边距，立即触发重排。 |
 | `setFocusCenter(centerPx)` | 指定相对 View 顶部的焦点纵坐标（例如双栏页面里对齐封面中心）。传 `null` 使用竖屏默认位置。 |
+| `focusTop(rowHeight)`（`protected open`） | 子类可根据实测行高返回焦点行顶部的目标纵坐标，单位为像素。默认按设置的焦点居中，未设置时使用 `paddingTop`。 |
 | `setViewport(centerPx, typography)` | 合并更新焦点和排版。容器尺寸已确定时可在安装歌词前调用。 |
 | `setBottomObstruction(insetPx)` | 传入底部被播放控件遮挡的像素高度，歌词和间奏会按 `height - insetPx` 裁切。传 `0` 恢复。 |
 | `NativeLyricsView(context, theme, applyViewportFade)` | 可选。实现 `LyricInkTheme` 自定义字体、点击态背景和译文来源图标。边缘渐隐默认启用，宿主自带渐隐时可传 `false`。 |

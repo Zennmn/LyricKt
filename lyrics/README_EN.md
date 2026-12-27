@@ -100,6 +100,7 @@ While a preview is active, regular `syncPlayback` updates can keep running while
 | `setDistanceBlur(enabled, offsetPx)` | Toggles distance blur and adjusts its radius in pixels. Enabled by default with a zero offset. Requires Android 12 (API 31) or newer. |
 | `setTypography(value)` | Overrides text sizes, row spacing, and horizontal insets, reflowing the current lyrics immediately. |
 | `setFocusCenter(centerPx)` | Sets the focus Y coordinate in pixels relative to the view top (e.g., to align with album art in a two-pane layout). Pass `null` for the default portrait anchor. |
+| `focusTop(rowHeight)` (`protected open`) | Subclasses can use the measured row height to return the target Y coordinate of the focused row's top edge in pixels. By default, the row is centered on the configured focus or starts at `paddingTop` if no center is set. |
 | `setViewport(centerPx, typography)` | Updates focus center and typography together. Can be called before installing a song once container dimensions are known. |
 | `setBottomObstruction(insetPx)` | Clips lyrics and interludes above bottom overlay controls (`height - insetPx`). Pass `0` to restore full height. |
 | `NativeLyricsView(context, theme, applyViewportFade)` | Implement `LyricInkTheme` to supply custom typefaces, row press backgrounds, and attribution icons. Edge fading is enabled by default. Pass `false` when the host supplies its own fade. |

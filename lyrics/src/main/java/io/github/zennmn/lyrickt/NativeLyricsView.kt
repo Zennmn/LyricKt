@@ -60,7 +60,7 @@ open class NativeLyricsView @JvmOverloads constructor(
         internal val rows: List<Row>,
         internal val credits: String,
         internal val attribution: String,
-        internal val breaks: Map<String, LyricWordBreaks>?,
+        internal val breaks: LyricWordBreaks.Prepared?,
     )
 
     internal data class Row(val line: Int? = null, val gap: LyricTimeline.Interlude? = null) {
@@ -286,7 +286,7 @@ open class NativeLyricsView @JvmOverloads constructor(
     private var playbackSampleMs = 0L
 
     private var document: LyricSong? = null
-    private var preparedBreaks: Map<String, LyricWordBreaks>? = null
+    private var preparedBreaks: LyricWordBreaks.Prepared? = null
     private var breakJob: Job? = null
     private var displayLines = emptyList<LyricLine>()
     private var timeline: LyricTimeline? = null
@@ -1121,7 +1121,8 @@ open class NativeLyricsView @JvmOverloads constructor(
 
     private fun focusTop(view: View): Float = focusTop(view.height)
 
-    private fun focusTop(rowHeight: Int): Float = focusCenter
+    /** Shared by the initial layout, reflow, seeks and overlap measurement. */
+    protected open fun focusTop(rowHeight: Int): Float = focusCenter
         ?.let { it.coerceIn(0f, height.toFloat()) - rowHeight * .5f }
         ?: paddingTop.toFloat()
 
@@ -1880,7 +1881,7 @@ open class NativeLyricsView @JvmOverloads constructor(
         private fun applyRowTypography(view: View, position: Int) {
             when (view) {
                 is LyricInkView -> {
-                    view.preparedBreaks = preparedBreaks.orEmpty()
+                    view.preparedBreaks = preparedBreaks
                     view.protectedPhrases = protectedPhrases
                     view.setTypography(typography)
                     view.refreshTypeface(typefaceRevision)
