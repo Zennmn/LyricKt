@@ -25,6 +25,7 @@ Run `./gradlew :lyrics:assembleRelease` (`.\gradlew.bat` on Windows) from the re
 ```kotlin
 dependencies {
     implementation(files("libs/lyrics-release.aar"))
+    implementation("com.google.budoux:budoux:0.10.5")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
@@ -74,15 +75,16 @@ All timestamps are in milliseconds on the same media timeline. View methods and 
 | --- | --- |
 | Position sample, play, pause, or buffering change | `syncPlayback(positionMs, playing)`. By default, the view advances its own clock between samples. |
 | Host position on each playing frame (optional) | Set `playbackPositionReader` to a callback that returns the player position in milliseconds. Return `null` to hold the displayed position. Continue reporting playback state and seeks through their corresponding methods. |
-| Word animation lead | `wordLeadMs` defaults to 0 ms. Positive values advance word animations without changing line focus, interludes, or seek targets. |
+| Word sweep lead | `wordLeadMs` defaults to 0 ms. Positive values advance only the sweep over lyrics and readings. Word lift, line focus, interludes, and seek targets keep their original timing. |
 | Overall lyric offset | `lyricOffsetMs` defaults to 0 ms. Positive values delay lyrics and negative values advance them; updating it automatically refreshes rendering. The host can select a value from `LyricSong.audioOffsets` and should update it when the track or audio format changes. Playback samples stay in media time, while tap and long-press callbacks return the shifted media time `(line.begin + lyricOffsetMs).coerceAtLeast(0L)`. |
 | Track loop or external seek (no active preview) | `syncPlayback(positionMs, playing, discontinuity = true)`. |
 | User taps a lyric line | `onSeek(targetMs)` receives the shifted target media time `(line.begin + lyricOffsetMs).coerceAtLeast(0L)`. The view enters seek preview automatically; trigger a player seek in the host. |
-| User drags host seek bar | `previewSeek(targetMs)` updates the preview position. Execute the seek on release, or end the preview with the actual position if cancelled. |
+| User drags the seek bar | Call `previewSeek(targetMs, dragging = true)` on each move. The view uses the latest position per frame, suspends distance blur and line gestures, and does not call `onSeek`. |
+| User releases the seek bar | Call `previewSeek(targetMs)` with the release position to end dragging and hold the preview, then send one seek request to the player. The single-argument call is equivalent to passing `dragging = false`. |
 | Seek accepted by player | `confirmSeek(actualPositionMs, playing, requestedPositionMs = targetMs)` with the player's reported position and the requested target. |
 | Seek failed or scrub cancelled | `confirmSeek(actualPositionMs, playing)` to return to the real position. Ensure you only finish the latest request. |
 
-While a preview is active, regular `syncPlayback` updates can keep running while the display stays on the preview target until confirmed or cancelled. A tap preview times out after 8 seconds and falls back to the latest player position; scrub previews stay active until the host ends them. If a user taps multiple lines quickly, track a request ID in the host and ignore stale completions (`requestedPositionMs` cannot distinguish repeated taps on the same line).
+The read-only `isScrubbing` flag tracks the drag. After release it becomes `false` even if the preview is still awaiting confirmation. Continue calling `syncPlayback` during a preview. Tap previews expire after 8 seconds and return to the latest player position. The host ends seek bar previews explicitly. Track a request ID and ignore stale responses when seeking in quick succession, since `requestedPositionMs` cannot distinguish repeated seeks to the same position.
 
 ## API Reference
 
@@ -92,12 +94,14 @@ While a preview is active, regular `syncPlayback` updates can keep running while
 | `LyricSong` | Structured lyric model that can be passed directly. `timing` is `"Word"`, `"Line"`, or `"None"`. `LyricLine.main` and `background` belong to the same row; word timings and inline pronunciations live in `LyricVoice.tokens`, and line-level translation/pronunciation live on `LyricVoice`. |
 | `setSong(song, positionMs, playing)` | Installs a new track and resets the clock. Pass `null` to clear. |
 | `replaceSong(song)` | Updates timings or annotations for the same track while keeping active seek previews and manual scroll position. |
-| `NativeLyricsView.prepareSong(song)` | Compiles voice alignment, row order, and timeline off the main thread. A `PreparedSong` can be reused across view instances; each view keeps its own playback cursor. |
+| `NativeLyricsView.prepareSong(song)` | Aligns voices, orders rows, compiles the timeline, and prepares the opening line breaks on a worker thread. Views can share a `PreparedSong` while keeping independent playback cursors. |
+| `NativeLyricsView.prepareSong(song, initialLyricTimeMs)` | When opening mid-song, pass the estimated lyric time `(positionMs - lyricOffsetMs).coerceAtLeast(0L)` to prioritize nearby line breaks. This hint only affects preparation order. Supply the latest media position when installing the song. |
 | `setPreparedSong(prepared, positionMs, playing)` / `replacePreparedSong(prepared)` | Installs or replaces a pre-prepared song on the main thread. |
-| `showAnnotations(translation, pronunciation)` | Toggles translation and pronunciation lines independently. |
+| `showAnnotations(translation, pronunciation)` | Toggles translations and pronunciations independently. Timed rows transition in place and keep the original line breaks whenever inline readings fit. |
 | `setLightweightMode(enabled)` | Disables distance blur and decorative motion while keeping word sweep. |
 | `setMotionPaused(paused)` | Pauses or resumes frame polling, animations, scroll springs, and tap-preview expiry while holding the current presentation; explicit playback samples and layout updates still apply. |
 | `setDistanceBlur(enabled, offsetPx)` | Toggles distance blur and adjusts its radius in pixels. Enabled by default with a zero offset. Requires Android 12 (API 31) or newer. |
+| `backdropLuminanceAt(x, y)` | Override to return local SDR luminance (`0f..1f`) at pixel coordinates relative to this view. The default `0f` leaves the glow unchanged. Bright areas reduce only the animated halo, preserving text brightness. Use cached values because drawing can query this method several times per frame. Avoid screenshots or GPU readbacks per glyph. |
 | `setTypography(value)` | Overrides text sizes, row spacing, and horizontal insets, reflowing the current lyrics immediately. |
 | `setFocusCenter(centerPx)` | Sets the focus Y coordinate in pixels relative to the view top (e.g., to align with album art in a two-pane layout). Pass `null` for the default portrait anchor. |
 | `focusTop(rowHeight)` (`protected open`) | Subclasses can use the measured row height to return the target Y coordinate of the focused row's top edge in pixels. By default, the row is centered on the configured focus or starts at `paddingTop` if no center is set. |
@@ -109,9 +113,16 @@ While a preview is active, regular `syncPlayback` updates can keep running while
 
 Source entry points: [NativeLyricsView](src/main/java/io/github/zennmn/lyrickt/NativeLyricsView.kt), [TtmlLyricsParser](src/main/java/io/github/zennmn/lyrickt/NativeTtmlParser.kt), and [LyricSong](src/main/java/io/github/zennmn/lyrickt/LyricSong.kt).
 
+## Timestamps and word highlighting
+
+TTML accepts clock times, bare seconds, and numbers with a single `ms`, `s`, `m`, or `h` suffix. For example, `00:01.500`, `1.5`, `1.5s`, and `1500ms` all mean 1500 milliseconds. Clock times cannot take a suffix.
+
 Inline TTML Ruby annotations are parsed into `LyricToken.ruby`. When constructing `LyricSong` manually, each `LyricRuby` accepts optional `begin` and `end` timestamps in milliseconds. Plain romanization uses `pronunciation`.
 
-Word-timed groups follow the earliest vocal onset. When backing vocals start first, the group opens early with the backing text above the lead. Each voice follows its own word timestamps. Any overlap in vocal timing, including a backing-vocal tail, can highlight adjacent word-timed groups together. A finished group stays highlighted until another group enters, an interlude takes focus, or the lyrics end. When one ends exactly as the next begins, the highlight passes directly to the next group. A voice without word timing uses its own time range or falls back to the line timing.
+- **Lead and backing vocals** follow their own word timestamps. When backing vocals start first, the group opens early with the backing text above the lead. A voice without word timings uses its own time range or falls back to the line timing.
+- **Adjacent groups** can share the highlight when their vocals overlap by at least 50 ms, including backing tails. Shorter overlaps and touching boundaries pass focus directly to the next group without changing word times. After the final line, the highlight clears and lyrics remain available for scrolling and tapping.
+- **Row focus and word brightness** change independently. Focus brightness follows row movement and scale. The first word lights up on time. During playback, the sweep can anticipate short gaps and finish a word already in progress at a line change. Taps and scrubs show the target time directly.
+- **Sustained notes** use AMLL motion with a subtle boost for weak halos on notes lasting 1–2 seconds. The view preloads upcoming glyphs without making visible rows wait for background work.
 
 ## Custom Typography
 

@@ -4,9 +4,19 @@ LyricKt as a whole is distributed under GNU Affero General Public License versio
 
 ## Apple Music-like Lyrics (AMLL)
 
-This version of LyricKt (2026-11-30) contains modifications to AMLL Core. It adapts the AMLL source vendored by MusicPlus (`vendor/amll`) from TypeScript and browser animation APIs to Kotlin and Android. The adaptations include per-word lift and emphasis, interlude dots, lyric entry and highlighting rules, and text layout behavior. The Android implementation uses the host playback clock and Android views and drawing APIs.
+LyricKt's 2026-11-30 adaptation of AMLL Core uses the source vendored by MusicPlus (`vendor/amll`). It ports per-word lift and emphasis, interlude dots, lyric entry and highlighting rules, and text layout from TypeScript and browser animation APIs to Kotlin and Android.
+
+The 2026-12-29 update retains the AMLL glow, improves its visibility on short sustained notes, and lets hosts attenuate halos over bright backgrounds.
 
 AMLL Core is distributed under `AGPL-3.0-only`. See the [AMLL upstream project](https://github.com/amll-dev/applemusic-like-lyrics) and the [full license](LICENSE).
+
+## MelismaKit
+
+Copyright (C) 2026 the MelismaKit contributors
+
+LyricKt incorporates adaptations of [MelismaKit at a8313e30](https://github.com/kmgcc/melismakit/tree/a8313e30cb41cde2d37487edbbe121c6defaf6fc) under [AGPL-3.0-only](LICENSE). The original [MelismaKit notice](licenses/MelismaKit-NOTICE.txt) is included with this project.
+
+On 2026-12-29, LyricKt integrated the Android adaptations from [AM++ at cb326d51](https://github.com/Zennmn/AM-plus-plus/tree/cb326d516c10765803defd2a34b1ff8af91e5d30/lyrics). These cover cadence-dependent scroll springs, directional staggering, return to playback, coordinated row motion, highlight and blur transitions, word sweep anticipation and completion, coordinated word descent, in-place annotation transitions, progressive layout, and glyph prefetching. LyricKt implements these behaviors with Kotlin, Android views, and the host playback clock. The player, background renderer, demo assets, and fixtures from MelismaKit are outside this library.
 
 ## bezier-easing
 

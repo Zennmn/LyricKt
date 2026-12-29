@@ -45,13 +45,19 @@ dependencies {
 }
 ```
 
+## Playback and rendering
+
+- Scroll speed follows the spacing between lines. Tapping a line staggers the rows in the direction of the jump. After manual scrolling, the view returns to the current line without bouncing.
+- The first word lights up on its own timestamp while the row is still moving. Adjacent lyric groups can share the highlight when their vocals overlap by at least 50 ms.
+- Hosts can preview lyrics while scrubbing and supply local background luminance to soften the AMLL glow on sustained notes over bright areas.
+
 ## Line wrapping
 
 ICU identifies line breaks and BudouX analyzes Chinese, Japanese and Thai phrases offline. For runs of Han characters without kana, `LyricSong.language` helps select the Japanese, Simplified Chinese or Traditional Chinese model. Translations are analyzed independently.
 
 Wrapping preserves explicit breaks and minimizes the row count. Among those layouts, main lyrics favor balanced widths, translations favor intact phrases and readings favor spaces. Punctuation carries less weight beside a very short row. Timed lyrics can wrap at a different pause on each repeat. Oversized text and Ruby annotations can also wrap within a column while retaining their original timing.
 
-Call `NativeLyricsView.prepareSong(song)` on a worker thread to prepare breaks before display. Songs set on the UI thread initially use cached breaks or ICU. Once attached, the view finishes phrase analysis in the background and refreshes the layout. If a model is unavailable, the remaining models or ICU handle that language.
+Call `NativeLyricsView.prepareSong(song, initialLyricTimeMs)` on a worker thread to prepare line breaks near the playback position first. Omitting the hint starts at the beginning. Once attached, the view prepares the remaining breaks in the background and preloads glyphs for upcoming lines. Songs set on the UI thread initially use cached breaks or ICU. If a model is unavailable, the remaining models or ICU handle that language.
 
 Optionally call `lyricsView.setProtectedPhrases(listOf("周杰伦", "New York"))` to keep phrases together when they fit. Matching is exact and case-sensitive. Each call replaces the list for that view. Pass `emptyList()` to clear it.
 
@@ -74,16 +80,19 @@ container.addView(lyricsView, LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
 In Jetpack Compose, host the same `NativeLyricsView` inside `AndroidView`. If your app already has structured lyrics, construct `LyricSong` directly without calling `TtmlLyricsParser`.
 
+While scrubbing, call `lyricsView.previewSeek(targetMs, dragging = true)`. On release, call `lyricsView.previewSeek(targetMs)` and send one seek request to the player. After a tap or scrub seek completes, call `lyricsView.confirmSeek(actualPositionMs, playing, requestedPositionMs = targetMs)` with the actual position.
+
 For playback synchronization details, the full API reference, theming, and custom typography options, see [lyrics/README_EN.md](lyrics/README_EN.md).
 
 ## Acknowledgements
 
-- [AMLL (Apple Music-like Lyrics)](https://github.com/amll-dev/applemusic-like-lyrics): Per-word motion, spring scrolling, interlude dots, highlighting rules, and text layout behavior are adapted from AMLL Core.
+- [AMLL (Apple Music-like Lyrics)](https://github.com/amll-dev/applemusic-like-lyrics) provided the basis for word lift, sustained-note glow, interlude dots, highlighting, and text layout.
+- [MelismaKit](https://github.com/kmgcc/melismakit) informed the adaptive scroll springs, directional staggering, sweep transitions, annotation changes, and glyph prefetching.
 - [bezier-easing](https://github.com/gre/bezier-easing): The cubic Bézier solver in `AmllWordMotion.kt` is adapted from bezier-easing.
 - [Fantastic-Android](https://github.com/kid141252010/Fantastic-Android)
 
 ## License
 
-LyricKt is distributed under the GNU Affero General Public License v3.0 only (`AGPL-3.0-only`). See [LICENSE](LICENSE) for the full text, and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for AMLL adaptation notes and third-party notices.
+LyricKt is distributed under the GNU Affero General Public License v3.0 only (`AGPL-3.0-only`). See [LICENSE](LICENSE) for the full text and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for AMLL and MelismaKit adaptation notes and third-party notices.
 
 When distributing a compiled AAR, include the license, third-party notices, and the corresponding source code for that build.

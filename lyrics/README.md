@@ -25,6 +25,7 @@ dependencies {
 ```kotlin
 dependencies {
     implementation(files("libs/lyrics-release.aar"))
+    implementation("com.google.budoux:budoux:0.10.5")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
@@ -74,15 +75,16 @@ suspend fun FrameLayout.mountLyrics(
 | --- | --- |
 | 进度采样、开始播放、暂停或缓冲变化 | `syncPlayback(positionMs, playing)`。默认由组件在两次上报之间推进内部时钟。 |
 | 播放时由宿主提供逐帧位置（可选） | 设置 `playbackPositionReader`，回调返回播放器的毫秒位置。返回 `null` 时保持当前歌词位置。播放状态和跳转继续通过对应方法上报。 |
-| 逐字渲染提前量 | `wordLeadMs` 默认为 0 毫秒。正值让逐字动画提前，不改变行聚焦、间奏或跳转目标。 |
+| 逐字扫光提前量 | `wordLeadMs` 默认为 0 毫秒。正值只提前正文和注音的扫光。文字上浮、行焦点、间奏和跳转目标保持原时序。 |
 | 歌词整体偏移 | `lyricOffsetMs` 默认为 0 毫秒。正值延后，负值提前；修改后会自动刷新渲染。宿主可从 `LyricSong.audioOffsets` 选取适用值，切歌或切换音频格式时重新设置。播放进度仍使用媒体时间；点击和长按回调自动换算为 `(line.begin + lyricOffsetMs).coerceAtLeast(0L)`。 |
 | 单曲循环或外部跳转（当前无预览） | `syncPlayback(positionMs, playing, discontinuity = true)`。 |
 | 用户点击歌词 | `onSeek(targetMs)` 回调换算后的目标媒体时间 `(line.begin + lyricOffsetMs).coerceAtLeast(0L)`，组件已切到预览状态，宿主执行一次播放器跳转。 |
-| 拖动宿主进度条 | `previewSeek(targetMs)` 更新预览位置。松手后由宿主执行跳转，取消拖动时用实际位置结束预览。 |
+| 拖动进度条 | 每次移动调用 `previewSeek(targetMs, dragging = true)`。组件每帧使用最新位置，暂时关闭距离模糊和点句交互，不触发 `onSeek`。 |
+| 松开进度条 | 用松手位置调用 `previewSeek(targetMs)` 退出拖动态并保留预览，再向播放器发送一次跳转请求。单参数调用等同于 `dragging = false`。 |
 | 跳转完成 | `confirmSeek(actualPositionMs, playing, requestedPositionMs = targetMs)`，传入播放器接受跳转后的实际位置和对应请求目标。 |
 | 跳转失败或取消拖动 | `confirmSeek(actualPositionMs, playing)` 恢复到实际位置。宿主需要确保结束的是最新一次请求。 |
 
-预览期间常规 `syncPlayback` 可以照常调用，界面会停在预览位置，直到确认或取消。点句预览超过 8 秒未确认会自动回到最近的播放器位置，进度条预览由宿主主动结束。连续点句时建议宿主给请求编号并丢弃旧回调，避免连续点同一句时无法仅靠 `requestedPositionMs` 区分。
+只读属性 `isScrubbing` 表示是否正在拖动。松手后它会变为 `false`，此时预览仍可等待播放器确认。预览期间可以继续调用 `syncPlayback`。点句预览超过 8 秒未确认会自动回到最近的播放器位置，进度条预览由宿主主动结束。连续跳转时建议给请求编号并丢弃旧回调，避免重复跳转到同一位置时无法仅靠 `requestedPositionMs` 区分。
 
 ## 主要 API
 
@@ -92,12 +94,14 @@ suspend fun FrameLayout.mountLyrics(
 | `LyricSong` | 结构化歌词模型，可直接构造传入。`timing` 取值 `Word`、`Line` 或 `None`。`LyricLine.main` 和 `background` 同属一行，逐字时间和逐字音译放在各自的 `LyricVoice.tokens` 中，整句译文和音译放在对应 `LyricVoice` 上。 |
 | `setSong(song, positionMs, playing)` | 切歌时安装歌词并重置时钟，传 `null` 清空。 |
 | `replaceSong(song)` | 替换同一首歌的时间轴或注解，保留进行中的跳转预览和手动滚动位置。 |
-| `NativeLyricsView.prepareSong(song)` | 在后台整理声部、行顺序和时间线。返回的 `PreparedSong` 可复用于多个视图，各视图独立维护播放时钟。 |
+| `NativeLyricsView.prepareSong(song)` | 在工作线程整理声部、行顺序和时间线，优先准备开头的断行。多个视图可复用同一份 `PreparedSong`，各自维护播放时钟。 |
+| `NativeLyricsView.prepareSong(song, initialLyricTimeMs)` | 从歌曲中途进入时，传入预计的歌词时间 `(positionMs - lyricOffsetMs).coerceAtLeast(0L)`，优先准备附近的断行。此值只决定准备顺序，安装时仍需传入最新的媒体位置。 |
 | `setPreparedSong(prepared, positionMs, playing)`、`replacePreparedSong(prepared)` | 在主线程安装或替换已预处理的歌词。 |
-| `showAnnotations(translation, pronunciation)` | 分别控制译文与音译的显示。 |
+| `showAnnotations(translation, pronunciation)` | 分别控制译文和音译。定时歌词在原位切换，行内音译能放下时保留正文断行。 |
 | `setLightweightMode(enabled)` | 关闭距离模糊和装饰动效，保留逐字扫光。 |
 | `setMotionPaused(paused)` | 暂停或恢复帧轮询、动效、滚动弹簧与点句预览超时，保持当前画面；显式进度上报和排版变更仍会生效。 |
 | `setDistanceBlur(enabled, offsetPx)` | 独立控制距离模糊，并以像素增减模糊半径。默认启用，偏移为 0。需要 Android 12（API 31）或更新版本。 |
+| `backdropLuminanceAt(x, y)` | 子类可重写此方法，按视图内的像素坐标返回局部 SDR 亮度（`0f..1f`）。默认返回 `0f`，不衰减辉光。浅色背景只减弱动态光晕，正文亮度不变。绘制时可能多次调用，建议读取缓存，避免逐字截屏或读回 GPU 像素。 |
 | `setTypography(value)` | 自定义字号、行距和左右边距，立即触发重排。 |
 | `setFocusCenter(centerPx)` | 指定相对 View 顶部的焦点纵坐标（例如双栏页面里对齐封面中心）。传 `null` 使用竖屏默认位置。 |
 | `focusTop(rowHeight)`（`protected open`） | 子类可根据实测行高返回焦点行顶部的目标纵坐标，单位为像素。默认按设置的焦点居中，未设置时使用 `paddingTop`。 |
@@ -109,9 +113,16 @@ suspend fun FrameLayout.mountLyrics(
 
 源码入口：[NativeLyricsView](src/main/java/io/github/zennmn/lyrickt/NativeLyricsView.kt)、[TtmlLyricsParser](src/main/java/io/github/zennmn/lyrickt/NativeTtmlParser.kt)、[LyricSong](src/main/java/io/github/zennmn/lyrickt/LyricSong.kt)。
 
+## 时码与逐字显示
+
+TTML 时间可写为冒号时码、裸秒或带 `ms`、`s`、`m`、`h` 单位的数值。例如 `00:01.500`、`1.5`、`1.5s` 和 `1500ms` 均表示 1500 毫秒。冒号时码不能再加单位。
+
 TTML 中的行内 Ruby 注音会解析到 `LyricToken.ruby`。直接构造 `LyricSong` 时，每个 `LyricRuby` 可选填 `begin` 和 `end`（毫秒）。普通音译继续使用 `pronunciation` 字段。
 
-逐字歌词按主唱和和声的词时确定显示顺序。和声先唱时，整组提前展开，和声位于主唱上方。主唱与和声分别按各自的词时扫光。相邻逐字歌词组只要有重叠就可共同高亮。先唱完的组保持亮起，直到新组入场、间奏取得焦点或歌词结束。首尾相接时在交界处切行。没有词时的声部使用声部时间，再回退到歌词行时间。
+- **主唱与和声**按各自的词时扫光。和声先唱时整组提前展开，和声在主唱上方。没有词时的声部使用声部时间，再回退到行时间。
+- **双行高亮**要求相邻歌词组的演唱区间重叠至少 50 ms，和声尾音也计入。重叠不足 50 ms 或首尾相接时直接交接焦点，保留原始词时。末句结束后取消高亮，歌词仍可浏览和点击。
+- **切句与扫光**各自控制亮度。行焦点亮度随位移和缩放变化，首字按时扫亮。自然播放时，扫光可略微跨过短词隙，换句时补完已开始的尾字。点句和拖动直接显示目标时刻。
+- **长音辉光**沿用 AMLL 动效，增强 1～2 秒长音的微弱光晕。组件提前缓存即将显示的字形，绘制可见行时不会等待后台任务。
 
 ## 自定义排版
 
