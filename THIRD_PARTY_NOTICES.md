@@ -2,6 +2,13 @@
 
 LyricKt as a whole is distributed under GNU Affero General Public License version 3 only (`AGPL-3.0-only`). See [LICENSE](LICENSE).
 
+## AM++ lyrics component
+
+On 2026-12-31, LyricKt synchronized its Android renderer and regression tests with [AM++ v1.7.6-beta.6](https://github.com/Zennmn/AM-plus-plus/tree/96aea580f727d1e8ab104358cb3f6a7cff0b6c38/lyrics/src).
+
+- [e65e4589](https://github.com/Zennmn/AM-plus-plus/commit/e65e45892f5981033db2b0ca3efc2c784a4c4ee6) aligned the lead and backing halo masks with the word sweep and adjusted glow over bright backgrounds.
+- [8e433357](https://github.com/Zennmn/AM-plus-plus/commit/8e433357062b98c24a2cb295c00aa2dd35644b6a) refined weak halos, grouped closely timed Latin syllables within a word for emphasis, and added optional HDR rendering through Android's `RuntimeShader`. The host application manages HDR output and window settings.
+
 ## Apple Music-like Lyrics (AMLL)
 
 LyricKt's 2026-11-30 adaptation of AMLL Core uses the source vendored by MusicPlus (`vendor/amll`). It ports per-word lift and emphasis, interlude dots, lyric entry and highlighting rules, and text layout from TypeScript and browser animation APIs to Kotlin and Android.

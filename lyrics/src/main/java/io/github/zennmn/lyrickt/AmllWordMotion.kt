@@ -44,17 +44,33 @@ internal object AmllWordMotion {
         private val backdropDimming: Float
 
         init {
-            // blur is the original peak, including the last-word boost.
-            // Ease into unchanged AMLL output at .22 (about 2.28 s, or 2 s
-            // at a line end) without flattening the differences below it.
-            val weak = (1f - blur / .22f).coerceAtLeast(0f)
-            peakGain = if (blur > 0f) 1f + .11f * weak * sqrt(weak) / blur else 1f
-            backdropDimming = .70f - .18f * weak
+            val weak = (1f - blur / .60f).coerceAtLeast(0f)
+            val basePeak = blur + .25f * weak * weak
+            // Taper the extra halo opacity to zero at the three-second blur (.5).
+            // Keep the original blur for the AMLL pulse, its radius and HDR gain.
+            val relativeBlur = blur / .50f
+            val peak = basePeak + .15f * (1f - relativeBlur * relativeBlur).coerceAtLeast(0f)
+            peakGain = if (blur > 0f) peak / blur else 1f
+            val compression = 1.5f * peak * (1f + peak)
+            backdropDimming = compression / (1f + compression)
         }
 
         fun glowGain(luminance: Float): Float {
             val t = ((luminance - .22f) / .43f).coerceIn(0f, 1f)
             return peakGain * (1f - backdropDimming * t * t * (3f - 2f * t))
+        }
+
+        /** Multiply the same AMLL pulse by this gain to get linear light above SDR white. */
+        fun hdrGain(luminance: Float, headroom: Float): Float {
+            if (headroom <= 1f || blur <= 0f) return 0f
+            // Keep mid-tone artwork from suppressing the pulse. Still reach zero
+            // on bright backgrounds at the same threshold as before.
+            val light = ((luminance - .34f) / .36f).coerceIn(0f, 1f)
+            val available = min(headroom, NativeLyricsView.MAX_HDR_HEADROOM) - 1f
+            // One- and two-second notes use most of the available surplus, while
+            // the longest notes retain the strongest crest.
+            val peak = available * (.70f + .30f * sqrt(blur / .8f))
+            return peak * (1f - light * light * (3f - 2f * light)) / blur
         }
 
         fun delayForCharacter(index: Int): Double = wordDelayMs + spacingMs * index

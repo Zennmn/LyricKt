@@ -101,7 +101,8 @@ suspend fun FrameLayout.mountLyrics(
 | `setLightweightMode(enabled)` | 关闭距离模糊和装饰动效，保留逐字扫光。 |
 | `setMotionPaused(paused)` | 暂停或恢复帧轮询、动效、滚动弹簧与点句预览超时，保持当前画面；显式进度上报和排版变更仍会生效。 |
 | `setDistanceBlur(enabled, offsetPx)` | 独立控制距离模糊，并以像素增减模糊半径。默认启用，偏移为 0。需要 Android 12（API 31）或更新版本。 |
-| `backdropLuminanceAt(x, y)` | 子类可重写此方法，按视图内的像素坐标返回局部 SDR 亮度（`0f..1f`）。默认返回 `0f`，不衰减辉光。浅色背景只减弱动态光晕，正文亮度不变。绘制时可能多次调用，建议读取缓存，避免逐字截屏或读回 GPU 像素。 |
+| `backdropLuminanceAt(x, y)` | 子类可按视图内的像素坐标返回局部 SDR 亮度（`0f..1f`），默认值 `0f` 不衰减辉光。浅色背景会减弱光晕和额外的 HDR 高光，正文的 SDR 基准亮度保持不变。建议从缓存取值，避免在绘制时读回 GPU 像素。 |
+| [`hdrHeadroom`](#hdr) | 当前 HDR 可用亮度与 SDR 白色亮度的比值。默认 `1f`，上限为 `NativeLyricsView.MAX_HDR_HEADROOM`（`3f`）。 |
 | `setTypography(value)` | 自定义字号、行距和左右边距，立即触发重排。 |
 | `setFocusCenter(centerPx)` | 指定相对 View 顶部的焦点纵坐标（例如双栏页面里对齐封面中心）。传 `null` 使用竖屏默认位置。 |
 | `focusTop(rowHeight)`（`protected open`） | 子类可根据实测行高返回焦点行顶部的目标纵坐标，单位为像素。默认按设置的焦点居中，未设置时使用 `paddingTop`。 |
@@ -122,7 +123,24 @@ TTML 中的行内 Ruby 注音会解析到 `LyricToken.ruby`。直接构造 `Lyri
 - **主唱与和声**按各自的词时扫光。和声先唱时整组提前展开，和声在主唱上方。没有词时的声部使用声部时间，再回退到行时间。
 - **双行高亮**要求相邻歌词组的演唱区间重叠至少 50 ms，和声尾音也计入。重叠不足 50 ms 或首尾相接时直接交接焦点，保留原始词时。末句结束后取消高亮，歌词仍可浏览和点击。
 - **切句与扫光**各自控制亮度。行焦点亮度随位移和缩放变化，首字按时扫亮。自然播放时，扫光可略微跨过短词隙，换句时补完已开始的尾字。点句和拖动直接显示目标时刻。
-- **长音辉光**沿用 AMLL 动效，增强 1～2 秒长音的微弱光晕。组件提前缓存即将显示的字形，绘制可见行时不会等待后台任务。
+- **长音辉光**沿用 AMLL 动效。主唱或和声以长音开头时，光晕随该声部的扫光起亮，不必等待整行移动。1～2 秒长音的字外光晕更明显，最低扩散半径为 0.13 em。组件提前缓存即将显示的字形，绘制可见行时不会等待后台任务。
+- **拆分音节**保留各自的扫光时间。同一个英文单词拆成多个 `span` 时，相邻音节间隔不超过 300 ms 就合并判定长音，辉光连续播放。超过 300 ms、遇到空格或换行时分开判定。
+
+## HDR
+
+逐字歌词（`timing = "Word"`）可在 Android 13（API 33）及以上的硬件加速画布上使用 HDR。只有长音已扫亮的笔画和内层光晕会超过 SDR 白色亮度。普通扫光和未唱部分保持原有亮度。
+
+宿主负责启用和恢复 HDR 窗口、获取当前可用亮度比值，并在合成时保留超过 SDR 白色的高光。窗口或亮度余量变化时，在主线程更新视图。下面的函数由宿主调用。
+
+```kotlin
+import io.github.zennmn.lyrickt.NativeLyricsView
+
+fun onHdrOutputChanged(view: NativeLyricsView, hdrActive: Boolean, availableRatio: Float) {
+    view.hdrHeadroom = if (hdrActive) availableRatio else 1f
+}
+```
+
+例如，当前输出可达到 SDR 白色亮度的 1.6 倍时传入 `1.6f`。退出 HDR 或无法确定余量时设为 `1f`。仅设置此属性不会切换窗口模式。软件绘制、轻量模式、拖动预览和 `setMotionPaused(true)` 期间均不施加 HDR 增益。
 
 ## 自定义排版
 

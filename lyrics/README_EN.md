@@ -101,7 +101,8 @@ The read-only `isScrubbing` flag tracks the drag. After release it becomes `fals
 | `setLightweightMode(enabled)` | Disables distance blur and decorative motion while keeping word sweep. |
 | `setMotionPaused(paused)` | Pauses or resumes frame polling, animations, scroll springs, and tap-preview expiry while holding the current presentation; explicit playback samples and layout updates still apply. |
 | `setDistanceBlur(enabled, offsetPx)` | Toggles distance blur and adjusts its radius in pixels. Enabled by default with a zero offset. Requires Android 12 (API 31) or newer. |
-| `backdropLuminanceAt(x, y)` | Override to return local SDR luminance (`0f..1f`) at pixel coordinates relative to this view. The default `0f` leaves the glow unchanged. Bright areas reduce only the animated halo, preserving text brightness. Use cached values because drawing can query this method several times per frame. Avoid screenshots or GPU readbacks per glyph. |
+| `backdropLuminanceAt(x, y)` | Override to return local SDR luminance (`0f..1f`) at pixel coordinates relative to this view. The default `0f` leaves the glow unchanged. Bright backgrounds reduce the halo and the extra HDR highlights while preserving the text's SDR baseline. Use cached values to avoid GPU readbacks during drawing. |
+| [`hdrHeadroom`](#hdr) | Ratio of currently available HDR luminance to SDR white. Defaults to `1f` and caps at `NativeLyricsView.MAX_HDR_HEADROOM` (`3f`). |
 | `setTypography(value)` | Overrides text sizes, row spacing, and horizontal insets, reflowing the current lyrics immediately. |
 | `setFocusCenter(centerPx)` | Sets the focus Y coordinate in pixels relative to the view top (e.g., to align with album art in a two-pane layout). Pass `null` for the default portrait anchor. |
 | `focusTop(rowHeight)` (`protected open`) | Subclasses can use the measured row height to return the target Y coordinate of the focused row's top edge in pixels. By default, the row is centered on the configured focus or starts at `paddingTop` if no center is set. |
@@ -122,7 +123,24 @@ Inline TTML Ruby annotations are parsed into `LyricToken.ruby`. When constructin
 - **Lead and backing vocals** follow their own word timestamps. When backing vocals start first, the group opens early with the backing text above the lead. A voice without word timings uses its own time range or falls back to the line timing.
 - **Adjacent groups** can share the highlight when their vocals overlap by at least 50 ms, including backing tails. Shorter overlaps and touching boundaries pass focus directly to the next group without changing word times. After the final line, the highlight clears and lyrics remain available for scrolling and tapping.
 - **Row focus and word brightness** change independently. Focus brightness follows row movement and scale. The first word lights up on time. During playback, the sweep can anticipate short gaps and finish a word already in progress at a line change. Taps and scrubs show the target time directly.
-- **Sustained notes** use AMLL motion with a subtle boost for weak halos on notes lasting 1–2 seconds. The view preloads upcoming glyphs without making visible rows wait for background work.
+- **Sustained notes** retain AMLL motion. A sustained opening word in either voice starts glowing with its own sweep, even if the row has yet to move. Notes lasting 1–2 seconds have a stronger outer halo with a minimum radius of 0.13 em. The view preloads upcoming glyphs without making visible rows wait for background work.
+- **Split syllables** keep their individual sweep times. When multiple `span` elements form one English word, adjacent syllables up to 300 ms apart qualify together for one continuous glow. A longer gap, a space or a line break separates the groups.
+
+## HDR
+
+Word-timed lyrics (`timing = "Word"`) support HDR on a hardware-accelerated canvas running Android 13 (API 33) or later. Only the swept strokes of sustained notes and their inner halos can exceed SDR white. Ordinary sweeps and unsung text keep their usual brightness.
+
+The host enables and restores the HDR window, obtains the currently available ratio and preserves highlights above SDR white during compositing. Call this example function on the main thread when the window mode or available headroom changes.
+
+```kotlin
+import io.github.zennmn.lyrickt.NativeLyricsView
+
+fun onHdrOutputChanged(view: NativeLyricsView, hdrActive: Boolean, availableRatio: Float) {
+    view.hdrHeadroom = if (hdrActive) availableRatio else 1f
+}
+```
+
+For example, pass `1.6f` when the output can reach 1.6 times SDR white. Reset the value to `1f` when leaving HDR or when the ratio is unknown. Setting this property alone does not switch the window mode. HDR gain stays off during software rendering, lightweight mode, scrubbing and `setMotionPaused(true)`.
 
 ## Custom Typography
 

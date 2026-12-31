@@ -4,6 +4,11 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorSpace
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.RuntimeShader
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -839,14 +844,14 @@ class NativeLyricsViewTest {
             view.runSingleFrameForTest()
             view.layoutNowForTest(1_000)
             assertEquals(now + 200L, old.blurNotBefore)
-            // The original halo still holds 80 ms and fades over 150 ms. The
-            // new row's 200 ms mask starts with its own staggered entrance.
+            // The outgoing halo still holds 80 ms and fades over 150 ms.
+            // The incoming halo starts with the word highlight, before the row's spring.
             assertEquals(1f, old.haloMaskAt(now + 80L), 0f)
             assertEquals(1f - AmllWordMotion.rowEase(.5f), old.haloMaskAt(now + 155L), .001f)
             assertEquals(0f, old.haloMaskAt(now + 230L), 0f)
+            assertEquals(1f - exp(-1f), next.haloMaskAt(now + 20L), .001f)
+            assertEquals(1f, next.haloMaskAt(now + 200L), 0f)
             val start = view.staggerAt(1)
-            assertEquals(0f, next.haloMaskAt(start), 0f)
-            assertEquals(1f, next.haloMaskAt(start + 200L), 0f)
             assertEquals(0f, next.currentAlpha(start), 0f)
             assertTrue(next.currentAlpha(start + 50L) in .01f..0.2f)
             fun radiusAt(delta: Long): Int {
@@ -1546,6 +1551,270 @@ class NativeLyricsViewTest {
             view.setSong(song.copy(lines = song.lines.takeLast(1)), 7_100L, false)
             view.layoutForTest()
             assertTrue(frame(0f, 0).sameAs(frame(1f, 0)))
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theOpeningWordGlowsBeforeTheStaggeredRowMoves() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            val row = LyricInkView(host.get())
+            val words = listOf(
+                LyricToken(1_000, 3_000, "MMMM", spaceAfter = true),
+                LyricToken(3_100, 3_500, "end"),
+            )
+            row.bind(LyricLine(1_000, 3_500, LyricVoice(tokens = words)), "Word", "", "",
+                interlude = false, translation = false, pronunciation = false, fontWeight = 0)
+            row.measure(View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            row.layout(0, 0, row.measuredWidth, row.measuredHeight)
+            val start = SystemClock.uptimeMillis()
+            row.setLinePresentation(false, true, start)
+            row.setLinePresentation(true, false, start, animationDelayMs = 300L)
+            row.setTime(1_000, 1_050)
+            assertEquals(0, row.exteriorHaloPeak())
+
+            ShadowSystemClock.advanceBy(Duration.ofMillis(64))
+            val entrance = List(6) { frame ->
+                if (frame != 0) ShadowSystemClock.advanceBy(Duration.ofMillis(32))
+                val elapsed = 64L + frame * 32L
+                row.setTime(1_000L + elapsed, 1_050L + elapsed)
+                row.exteriorHaloPeak()
+            }
+            assertEquals(0f, row.currentAlpha(start + 224L), 0f)
+            assertTrue("the word is moving but its exterior has no halo: $entrance", entrance.first() > 0)
+            assertEquals("exterior halo during entry", entrance.sorted(), entrance)
+            assertTrue("exterior halo did not rise with the opening word: $entrance", entrance.first() < entrance.last())
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun hdrUsesOneWhitePointBeforeDuringAndAfterASplitWord() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            val view = NativeLyricsView(host.get(), applyViewportFade = false)
+            host.get().setContentView(view)
+            view.setDistanceBlur(false, 0)
+            view.setFocusCenter(350f)
+            val line = LyricLine(1000, 3600, LyricVoice(tokens = listOf(
+                LyricToken(1000, 1400, "up", spaceAfter = true),
+                LyricToken(1400, 2200, "MM"), LyricToken(2200, 3000, "MM", spaceAfter = true),
+                LyricToken(3100, 3600, "end"),
+            )))
+            view.setSong(LyricSong("Word", lines = listOf(line)), 1000, false)
+            view.layoutForTest()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            val row = view.row().apply { background = null }
+            // On HDR hardware a tinted A8 bitmap can use a different white point than a shader.
+            // A software comparison alone cannot detect a switch between these draw operations.
+            val target = Bitmap.createBitmap(row.width, row.height, Bitmap.Config.ARGB_8888)
+            val canvas = object : Canvas(target) {
+                var tinted = 0
+                var shaded = 0
+                override fun isHardwareAccelerated() = true
+                override fun drawBitmap(bitmap: Bitmap, src: Rect?, dst: RectF, paint: Paint?) { tinted++ }
+                override fun drawBitmap(bitmap: Bitmap, left: Float, top: Float, paint: Paint?) { tinted++ }
+                override fun drawRect(rect: RectF, paint: Paint) {
+                    if (paint.shader is RuntimeShader) shaded++
+                }
+            }
+            view.hdrHeadroom = 3f
+            for (time in 1000L..3600L step 50) {
+                row.setTime(time)
+                canvas.shaded = 0
+                row.draw(canvas)
+                assertEquals("tinted glyph at $time", 0, canvas.tinted)
+                assertTrue("missing glyphs at $time", canvas.shaded > 0)
+            }
+            view.hdrHeadroom = 1f
+            canvas.shaded = 0
+            row.draw(canvas)
+            assertTrue(canvas.tinted > 0)
+            assertEquals(0, canvas.shaded)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun hdrFollowsTheExistingLongNoteAcrossTheSweepAndFallsBackWithoutChangingTheMask() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            var light = 0f
+            val view = object : NativeLyricsView(host.get(), applyViewportFade = false) {
+                override fun backdropLuminanceAt(x: Float, y: Float) = light
+            }
+            host.get().setContentView(view)
+            view.setDistanceBlur(false, 0)
+            view.setFocusCenter(350f)
+            fun install(tokens: List<LyricToken>, at: Long): LyricInkView {
+                val line = LyricLine(tokens.first().begin, tokens.last().end, LyricVoice(tokens = tokens))
+                view.setSong(LyricSong("Word", lines = listOf(line)), at, false)
+                view.layoutForTest()
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+                return view.row().also {
+                    it.background = null // Exclude the platform press ripple from the F16 raster test.
+                    it.setTime(at)
+                }
+            }
+            val row = install(listOf(LyricToken(1000, 3000, "MMMM", spaceAfter = true),
+                LyricToken(3100, 3600, "end")), 2000)
+            fun frame(row: LyricInkView, gpuPath: Boolean = true): Bitmap {
+                val target = Bitmap.createBitmap(row.width, row.height, Bitmap.Config.RGBA_F16, true,
+                    ColorSpace.get(ColorSpace.Named.LINEAR_EXTENDED_SRGB))
+                row.draw(object : Canvas(target) { override fun isHardwareAccelerated() = gpuPath })
+                return target
+            }
+            fun Bitmap.peak(): Float {
+                var peak = 0f
+                for (y in 0 until height) for (x in 0 until width) {
+                    val c = getColor(x, y)
+                    peak = maxOf(peak, c.red() * c.alpha())
+                }
+                return peak
+            }
+            val sdr = frame(row)
+            view.hdrHeadroom = 1.30f
+            val hdr = frame(row)
+            assertTrue(hdr.peak() in 1.20f..1.26f)
+            view.hdrHeadroom = 8f
+            assertEquals(3f, view.hdrHeadroom, 0f)
+            assertTrue(frame(row).peak() in 2.4f..2.7f)
+            light = .4f
+            assertTrue(frame(row).peak() in 2.3f..2.6f)
+            light = 0f
+            view.hdrHeadroom = 1.30f
+            assertEquals(1f, sdr.peak(), .002f)
+            assertTrue(sdr.sameAs(frame(row, gpuPath = false)))
+            var maxAlphaChange = 0f
+            var glowing = 0
+            var unsung = 0
+            for (y in 0 until hdr.height) for (x in 0 until hdr.width) {
+                val a = sdr.getColor(x, y)
+                val b = hdr.getColor(x, y)
+                maxAlphaChange = maxOf(maxAlphaChange, abs(a.alpha() - b.alpha()))
+                if (b.alpha() in .03f..0.17f && b.red() > 1.04f) glowing++
+                if (a.alpha() in 0.199f..0.201f && b.red() <= 1.002f) unsung++
+            }
+            assertTrue("sweep moved by $maxAlphaChange", maxAlphaChange < .025f)
+            assertTrue(glowing > 0 && unsung > 0)
+            light = .9f
+            assertFalse(sdr.sameAs(frame(row))) // Existing background attenuation is still applied.
+            assertEquals(1f, frame(row).peak(), .002f)
+            light = 0f
+            view.hdrHeadroom = 1f
+            assertTrue(sdr.sameAs(frame(row)))
+            view.hdrHeadroom = 1.30f
+            view.previewSeek(2000L, dragging = true)
+            assertEquals(1f, frame(row).peak(), .002f)
+            view.confirmSeek(2000L, false)
+            assertTrue(frame(row).peak() > 1.09f)
+            val short = install(listOf(LyricToken(1000, 1600, "MMMM")), 1400)
+            assertEquals(1f, frame(short).peak(), .002f)
+            val split = install(listOf(LyricToken(1000, 1800, "MM"), LyricToken(1800, 2600, "MM")), 1950)
+            assertTrue(frame(split).peak() > 1.08f)
+            val gapped = install(listOf(LyricToken(1000, 1300, "Hel"), LyricToken(1500, 3000, "lo")), 1100)
+            gapped.setTime(2300, seeking = true)
+            val afterGap = frame(gapped)
+            assertTrue(afterGap.peak() > 1.08f)
+            gapped.setTime(1300, seeking = true)
+            val atBoundary = frame(gapped)
+            gapped.setTime(1450, seeking = true)
+            assertTrue(frame(gapped).peak() > atBoundary.peak())
+            gapped.setTime(2300, seeking = true)
+            assertTrue(afterGap.sameAs(frame(gapped)))
+            val grouped = install(listOf(LyricToken(1000, 2600, "汉字")), 1530)
+            val ordinary = frame(grouped)
+            view.hdrHeadroom = 1f
+            val reference = frame(grouped)
+            // BitmapShader and drawBitmap can round bilinear samples differently.
+            var maxError = 0f
+            for (y in 0 until ordinary.height) for (x in 0 until ordinary.width) {
+                val a = reference.getColor(x, y)
+                val b = ordinary.getColor(x, y)
+                maxError = maxOf(maxError, abs(a.alpha() - b.alpha()), abs(a.red() * a.alpha() - b.red() * b.alpha()))
+            }
+            assertTrue("SDR pixel changed by $maxError", maxError < 1f / 255f)
+            assertTrue(ordinary.peak() <= 1.001f)
+            view.hdrHeadroom = 1.30f
+            val held = install(listOf(LyricToken(1000, 4000, "汉字")), 1900)
+            val cjkPeaks = (1200L..3900L step 300).map {
+                held.setTime(it)
+                frame(held).peak()
+            }
+            // The first character is mid-feather at the motion peak. Both highlights
+            // must follow their own sweep and return between the two pulses.
+            assertTrue("CJK peaks $cjkPeaks", cjkPeaks.take(5).max() > 1.02f &&
+                cjkPeaks[5] <= 1.005f && cjkPeaks.drop(6).max() > 1.08f)
+            view.setLightweightMode(true)
+            val lightMode = frame(held)
+            view.hdrHeadroom = 1f
+            assertTrue(lightMode.sameAs(frame(held)))
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun shortAndLongNotesKeepTheirExteriorHaloOnBrightBackdrops() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { host ->
+            var luminance = 0f
+            val view = object : NativeLyricsView(host.get(), applyViewportFade = false) {
+                override fun backdropLuminanceAt(x: Float, y: Float) = luminance
+            }
+            host.get().setContentView(view)
+            view.setDistanceBlur(false, 0)
+            view.setFocusCenter(350f)
+
+            fun showNote(duration: Long, backing: Boolean, promoted: Boolean = false): LyricInkView {
+                val end = 1_000L + duration
+                val voice = LyricVoice(tokens = listOf(
+                    LyricToken(1_000L, end, "MMMM", spaceAfter = true, pronunciation = if (promoted) "NNNN" else ""),
+                    LyricToken(end + 100L, end + 500L, "end"),
+                ))
+                val line = if (backing) LyricLine(1_000L, end + 500L, LyricVoice("Lead"), background = voice)
+                    else LyricLine(1_000L, end + 500L, voice)
+                val peak = 1_000L + duration / 2
+                view.setTypography(LyricTypography(pronunciationAsPrimary = promoted))
+                view.setSong(LyricSong("Word", lines = listOf(line)), peak, false)
+                view.layoutForTest()
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+                return view.row().also { it.setTime(peak) }
+            }
+
+            val levels = listOf(0f, .7f, 1f)
+            val peaksByVoice = listOf(false, true).associateWith { backing ->
+                listOf(1_000L, 2_000L, 3_000L).map { duration ->
+                    val row = showNote(duration, backing)
+                    levels.map { level ->
+                        luminance = level
+                        row.exteriorHaloPeak()
+                    }
+                }
+            }
+            for ((backing, peaks) in peaksByVoice) {
+                val brightRange = if (backing) 5..30 else 10..72
+                for ((dark, bright, white) in peaks) {
+                    assertTrue("bright exterior alpha outside range for backing=$backing: $peaks", bright in brightRange)
+                    assertTrue("dark exterior alpha below bright for backing=$backing: $peaks", dark >= bright)
+                    assertEquals("bright-end rolloff for backing=$backing", bright, white)
+                }
+                for (index in levels.indices) {
+                    val byDuration = peaks.map { it[index] }
+                    assertTrue("duration reversed the halo order for backing=$backing: $peaks", byDuration == byDuration.sorted())
+                    assertTrue("the longer note did not gain a stronger halo for backing=$backing: $peaks",
+                        byDuration.first() < byDuration.last())
+                }
+            }
+
+            fun assertNoHalo(row: LyricInkView) {
+                for (level in levels) {
+                    luminance = level
+                    assertEquals(0, row.exteriorHaloPeak())
+                }
+            }
+            assertNoHalo(showNote(800L, backing = false))
+            assertNoHalo(showNote(1_000L, backing = false, promoted = true))
+            val resting = showNote(1_000L, backing = false)
+            resting.setLinePresentation(false, true, SystemClock.uptimeMillis())
+            assertNoHalo(resting)
         }
     }
 
@@ -2648,6 +2917,28 @@ class NativeLyricsViewTest {
 
     private fun NativeLyricsView.row(index: Int = 0) =
         checkNotNull(findViewHolderForAdapterPosition(index)).itemView as LyricInkView
+
+    private fun LyricInkView.exteriorHaloPeak(): Int {
+        val haloPaint = LyricInkView::class.java.getDeclaredField("glowPaint").apply { isAccessible = true }.get(this)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(width * height)
+        draw(Canvas(bitmap))
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        bitmap.eraseColor(Color.TRANSPARENT)
+        // Keep the same glyph transforms and mask while isolating pixels outside the glyph body.
+        draw(object : Canvas(bitmap) {
+            override fun drawBitmap(bitmap: Bitmap, src: Rect?, dst: RectF, paint: Paint?) {
+                if (paint !== haloPaint) super.drawBitmap(bitmap, src, dst, paint)
+            }
+
+            override fun drawBitmap(bitmap: Bitmap, left: Float, top: Float, paint: Paint?) {
+                if (paint !== haloPaint) super.drawBitmap(bitmap, left, top, paint)
+            }
+        })
+        val body = IntArray(pixels.size)
+        bitmap.getPixels(body, 0, width, 0, 0, width, height)
+        return pixels.indices.maxOf { if (Color.alpha(body[it]) == 0) Color.alpha(pixels[it]) else 0 }
+    }
 
     private fun firstInactiveRow(view: NativeLyricsView): LyricInkView =
         (0 until view.childCount)

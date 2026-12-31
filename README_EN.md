@@ -49,7 +49,9 @@ dependencies {
 
 - Scroll speed follows the spacing between lines. Tapping a line staggers the rows in the direction of the jump. After manual scrolling, the view returns to the current line without bouncing.
 - The first word lights up on its own timestamp while the row is still moving. Adjacent lyric groups can share the highlight when their vocals overlap by at least 50 ms.
-- Hosts can preview lyrics while scrubbing and supply local background luminance to soften the AMLL glow on sustained notes over bright areas.
+- Sustained notes in lead and backing vocals glow as the sweep begins. Notes lasting 1–2 seconds have a stronger outer halo. Adjacent syllables of an English word share one pulse across gaps of up to 300 ms and keep their original timestamps.
+- Hosts can preview lyrics while scrubbing and supply local background luminance to soften the glow over bright areas.
+- The view uses SDR by default. Hosts with active HDR output can set [`hdrHeadroom`](lyrics/README_EN.md#hdr) to brighten the swept strokes and inner halo of sustained notes. This feature requires hardware acceleration on Android 13 (API 33) or later.
 
 ## Line wrapping
 
