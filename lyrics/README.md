@@ -96,7 +96,8 @@ suspend fun FrameLayout.mountLyrics(
 | `replaceSong(song)` | 替换同一首歌的时间轴或注解，保留进行中的跳转预览和手动滚动位置。 |
 | `NativeLyricsView.prepareSong(song)` | 在工作线程整理声部、行顺序和时间线，优先准备开头的断行。多个视图可复用同一份 `PreparedSong`，各自维护播放时钟。 |
 | `NativeLyricsView.prepareSong(song, initialLyricTimeMs)` | 从歌曲中途进入时，传入预计的歌词时间 `(positionMs - lyricOffsetMs).coerceAtLeast(0L)`，优先准备附近的断行。此值只决定准备顺序，安装时仍需传入最新的媒体位置。 |
-| `setPreparedSong(prepared, positionMs, playing)`、`replacePreparedSong(prepared)` | 在主线程安装或替换已预处理的歌词。 |
+| `prepareVisibleReplacement(prepared)` | 在主线程调用此挂起函数，为当前可见行在后台补齐断行，再将返回值传给 `replacePreparedSong`。适用于用户已滚动到远离播放位置的场景。 |
+| `setPreparedSong(prepared, positionMs, playing)`、`replacePreparedSong(prepared)` | 在主线程安装或替换已预处理的歌词。定时歌词仅更新译文或音译时，原位更新并保留扫光和滚动进度。 |
 | `showAnnotations(translation, pronunciation)` | 分别控制译文和音译。定时歌词在原位切换，行内音译能放下时保留正文断行。 |
 | `setLightweightMode(enabled)` | 关闭距离模糊和装饰动效，保留逐字扫光。 |
 | `setMotionPaused(paused)` | 暂停或恢复帧轮询、动效、滚动弹簧与点句预览超时，保持当前画面；显式进度上报和排版变更仍会生效。 |

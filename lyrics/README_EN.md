@@ -96,7 +96,8 @@ The read-only `isScrubbing` flag tracks the drag. After release it becomes `fals
 | `replaceSong(song)` | Updates timings or annotations for the same track while keeping active seek previews and manual scroll position. |
 | `NativeLyricsView.prepareSong(song)` | Aligns voices, orders rows, compiles the timeline, and prepares the opening line breaks on a worker thread. Views can share a `PreparedSong` while keeping independent playback cursors. |
 | `NativeLyricsView.prepareSong(song, initialLyricTimeMs)` | When opening mid-song, pass the estimated lyric time `(positionMs - lyricOffsetMs).coerceAtLeast(0L)` to prioritize nearby line breaks. This hint only affects preparation order. Supply the latest media position when installing the song. |
-| `setPreparedSong(prepared, positionMs, playing)` / `replacePreparedSong(prepared)` | Installs or replaces a pre-prepared song on the main thread. |
+| `prepareVisibleReplacement(prepared)` | Call this suspend function on the main thread to prepare missing line breaks for visible rows in the background. Pass the result to `replacePreparedSong`. Useful when the user has scrolled away from the playhead. |
+| `setPreparedSong(prepared, positionMs, playing)` / `replacePreparedSong(prepared)` | Installs or replaces a prepared song on the main thread. Updating only translations or pronunciations in timed lyrics preserves the current sweep and scroll position. |
 | `showAnnotations(translation, pronunciation)` | Toggles translations and pronunciations independently. Timed rows transition in place and keep the original line breaks whenever inline readings fit. |
 | `setLightweightMode(enabled)` | Disables distance blur and decorative motion while keeping word sweep. |
 | `setMotionPaused(paused)` | Pauses or resumes frame polling, animations, scroll springs, and tap-preview expiry while holding the current presentation; explicit playback samples and layout updates still apply. |
